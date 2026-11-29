@@ -34,9 +34,13 @@ export class AuditLogListingDto extends PageOptionsDto {
     example: "participant.deleted,participant.updated",
   })
   @IsOptional()
-  @Transform(({ value }: { value: unknown }) =>
-    typeof value === "string" ? value.split(",") : value,
-  )
+  @Transform(({ value }: { value: unknown }) => {
+    const actions = [value]
+      .flat()
+      .flatMap((item) => (typeof item === "string" ? item.split(",") : [item]))
+      .filter((item) => item !== "");
+    return actions.length === 0 ? undefined : actions;
+  })
   @IsArray()
   @IsString({ each: true })
   readonly action?: string[];

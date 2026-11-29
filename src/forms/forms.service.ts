@@ -64,6 +64,7 @@ interface FormAuditSnapshot {
   definitions: {
     attributeUuid: string | null;
     isRequired?: boolean;
+    order?: number | null;
   }[];
 }
 
@@ -112,7 +113,9 @@ export class FormsService {
     );
     const toItems = (snapshot: FormAuditSnapshot | null) =>
       (snapshot?.definitions ?? []).map((definition) => ({
+        attributeUuid: definition.attributeUuid,
         name: names.get(definition.attributeUuid ?? "") ?? "",
+        order: definition.order ?? null,
         isRequired: definition.isRequired ?? true,
       }));
     const toRecord = (snapshot: FormAuditSnapshot | null) =>

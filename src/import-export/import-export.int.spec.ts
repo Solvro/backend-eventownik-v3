@@ -568,6 +568,7 @@ describe("Import/Export Integration", () => {
         actorUuid: ACTOR.uuid,
         changes: [
           { field: "format", to: "xlsx" },
+          { field: "includeConsent", to: false },
           { field: "participants", to: 3 },
         ],
       });

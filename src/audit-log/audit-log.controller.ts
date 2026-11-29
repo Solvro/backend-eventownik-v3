@@ -13,6 +13,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
@@ -44,6 +45,7 @@ export class AuditLogController {
   })
   @ApiParam({ name: "eventId", description: "UUID of the event" })
   @ApiPaginatedResponse(AuditLogResponseDto)
+  @ApiBadRequestResponse({ description: "Invalid query parameters" })
   @ApiNotFoundResponse({ description: "Event with this uuid was not found" })
   async findAll(
     @Param("eventId", ParseUUIDPipe) eventId: string,

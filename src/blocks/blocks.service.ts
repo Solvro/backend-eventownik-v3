@@ -24,6 +24,7 @@ const AUDITED_BLOCK_FIELDS = [
   "description",
   "capacity",
   "order",
+  "parentUuid",
 ] as const;
 
 @Injectable()

@@ -661,26 +661,30 @@ export class ParticipantsService {
     participantsToUnregisterIds: string[],
     actor: AuditActor,
   ) {
-    const participants = await this.prisma.participant.findMany({
-      where: { uuid: { in: participantsToUnregisterIds }, eventUuid },
-      include: {
-        attributes: {
-          include: { attribute: true },
-        },
-      },
-    });
-
     const correlationId = randomUUID();
-    await this.prisma.$transaction(async (tx) => {
-      await tx.participant.deleteMany({
+    const participants = await this.prisma.$transaction(async (tx) => {
+      const found = await tx.participant.findMany({
+        where: { uuid: { in: participantsToUnregisterIds }, eventUuid },
+        include: {
+          attributes: {
+            include: { attribute: true },
+          },
+        },
+      });
+      const { count } = await tx.participant.deleteMany({
         where: {
-          uuid: { in: participantsToUnregisterIds },
+          uuid: { in: found.map((participant) => participant.uuid) },
           eventUuid,
         },
       });
+      if (count !== found.length) {
+        throw new ConflictException(
+          "Participants were modified concurrently, try again",
+        );
+      }
       await this.auditLog.recordMany(
         tx,
-        participants.map((participant) => ({
+        found.map((participant) => ({
           eventUuid,
           action: AuditAction.ParticipantDeleted,
           actor,
@@ -698,6 +702,7 @@ export class ParticipantsService {
           correlationId,
         })),
       );
+      return found;
     });
 
     for (const participant of participants) {
@@ -980,16 +985,18 @@ export class ParticipantsService {
         type: attribute.type,
       };
       const correlationId = randomUUID();
+      const allChanges = await this.auditLog.attributeValueChangesByInput(
+        tx,
+        participantEmails.map(({ uuid }) => ({
+          attribute: attributeRef,
+          before: previousValues.get(uuid) ?? null,
+          after: toAuditValue(valueToSave),
+        })),
+      );
       const auditEntries: AuditEntry[] = [];
-      for (const { uuid, email } of participantEmails) {
-        const changes = await this.auditLog.attributeValueChanges(tx, [
-          {
-            attribute: attributeRef,
-            before: previousValues.get(uuid) ?? null,
-            after: toAuditValue(valueToSave),
-          },
-        ]);
-        if (changes.length > 0) {
+      for (const [index, { uuid, email }] of participantEmails.entries()) {
+        const change = allChanges[index];
+        if (change !== null) {
           auditEntries.push({
             eventUuid,
             action: AuditAction.ParticipantUpdated,
@@ -997,7 +1004,7 @@ export class ParticipantsService {
             entityType: AuditEntityType.Participant,
             entityUuid: uuid,
             entityLabel: email,
-            changes,
+            changes: [change],
             correlationId,
           });
         }

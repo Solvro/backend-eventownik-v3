@@ -83,7 +83,11 @@ export class EventsService {
     },
   ) {
     const toLinks = (event: EventWithLinks | null) =>
-      (event?.links ?? []).map((link) => ({ type: link.type, url: link.url }));
+      (event?.links ?? []).map((link) => ({
+        type: link.type,
+        url: link.url,
+        label: link.label,
+      }));
 
     const changes = [
       ...this.auditLog.fieldChanges(

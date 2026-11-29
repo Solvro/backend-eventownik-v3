@@ -221,7 +221,14 @@ describe("FormsService registration form (integration)", () => {
           {
             kind: "list",
             field: "attributes",
-            added: [{ name: "Diet", isRequired: false }],
+            added: [
+              {
+                attributeUuid: second.uuid,
+                name: "Diet",
+                order: 2,
+                isRequired: false,
+              },
+            ],
             removed: [],
           },
         ]),

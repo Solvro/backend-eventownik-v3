@@ -12,6 +12,9 @@
 -- DropForeignKey
 ALTER TABLE "ParticipantsAttributesLogs" DROP CONSTRAINT "ParticipantsAttributesLogs_participantUuid_fkey";
 
+-- DeleteLegacyRows
+DELETE FROM "AuditLogs";
+
 -- AlterTable
 ALTER TABLE "AuditLogs" DROP COLUMN "after",
 DROP COLUMN "before",

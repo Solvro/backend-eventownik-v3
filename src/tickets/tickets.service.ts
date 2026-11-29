@@ -71,7 +71,10 @@ export class TicketsService {
     );
     const nameOf = (uuid: string) => names.get(uuid) ?? uuid;
     const shownNames = (value: Ticket | null) =>
-      (value?.shownAttributeUuids ?? []).map((uuid) => nameOf(uuid));
+      (value?.shownAttributeUuids ?? []).map((uuid) => ({
+        uuid,
+        name: nameOf(uuid),
+      }));
     const targetName = (value: Ticket | null) =>
       value?.attributeUuid == null ? null : nameOf(value.attributeUuid);
 

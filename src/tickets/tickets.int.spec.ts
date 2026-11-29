@@ -619,7 +619,7 @@ describe("Tickets (integration)", () => {
         {
           kind: "list",
           field: "shownAttributes",
-          added: ["Diet"],
+          added: [{ uuid: textAttribute.uuid, name: "Diet" }],
           removed: [],
         },
       ]);

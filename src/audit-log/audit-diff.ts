@@ -130,7 +130,7 @@ export function buildAttributeChange(
   ) {
     const toRef = (value: unknown) =>
       typeof value === "string" && value !== ""
-        ? { name: lookups.fileNames.get(value) ?? "" }
+        ? { name: lookups.fileNames.get(value) ?? null }
         : null;
     return { kind: "file", ...base, from: toRef(before), to: toRef(after) };
   }

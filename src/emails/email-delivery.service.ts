@@ -201,6 +201,8 @@ export class EmailDeliveryService {
       );
     }
 
+    await this.sendEmailToParticipants(emailUuid, uniqueParticipantUuids);
+
     await this.auditLog.record(this.prisma, {
       eventUuid,
       action: AuditAction.EmailsQueuedManually,
@@ -217,8 +219,6 @@ export class EmailDeliveryService {
         },
       ],
     });
-
-    await this.sendEmailToParticipants(emailUuid, uniqueParticipantUuids);
   }
 
   async sendTestEmail(

@@ -69,6 +69,11 @@ describe("ParticipantsService", () => {
     recordMany: jest.fn(),
     fieldChanges: jest.fn().mockReturnValue([]),
     attributeValueChanges: jest.fn().mockResolvedValue([]),
+    attributeValueChangesByInput: jest
+      .fn()
+      .mockImplementation((_tx: unknown, inputs: unknown[]) =>
+        inputs.map(() => null),
+      ),
   };
 
   const mockStorageService = {
@@ -810,6 +815,7 @@ describe("ParticipantsService", () => {
         { uuid: "p-1", attributes: [] },
         { uuid: "p-2", attributes: [] },
       ]);
+      mockPrismaService.participant.deleteMany.mockResolvedValue({ count: 2 });
 
       await service.removeMany(eventUuid, ids, ACTOR);
 
@@ -819,6 +825,18 @@ describe("ParticipantsService", () => {
           eventUuid,
         },
       });
+    });
+
+    it("should fail when the deleted count differs from the participants read", async () => {
+      mockPrismaService.participant.findMany.mockResolvedValue([
+        { uuid: "p-1", attributes: [] },
+        { uuid: "p-2", attributes: [] },
+      ]);
+      mockPrismaService.participant.deleteMany.mockResolvedValue({ count: 1 });
+
+      await expect(
+        service.removeMany("event-123", ["p-1", "p-2"], ACTOR),
+      ).rejects.toThrow(ConflictException);
     });
   });
 

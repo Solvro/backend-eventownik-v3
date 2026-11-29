@@ -27,7 +27,7 @@ export interface AuditBlockRef {
 }
 
 export interface AuditFileRef {
-  name: string;
+  name: string | null;
 }
 
 interface AuditChangeBase {

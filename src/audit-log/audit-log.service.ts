@@ -1,7 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
 import { AttributeType, Prisma } from "../generated/prisma/client";
-import { PrismaService } from "../prisma/prisma.service";
 import {
   buildAttributeChange,
   diffFields,
@@ -22,8 +21,6 @@ export interface AttributeValueChangeInput {
 
 @Injectable()
 export class AuditLogService {
-  constructor(private readonly prisma: PrismaService) {}
-
   fieldChanges(
     before: Record<string, unknown> | null,
     after: Record<string, unknown> | null,
@@ -71,6 +68,14 @@ export class AuditLogService {
     tx: Prisma.TransactionClient,
     inputs: AttributeValueChangeInput[],
   ): Promise<AuditChange[]> {
+    const changes = await this.attributeValueChangesByInput(tx, inputs);
+    return changes.filter((change) => change !== null);
+  }
+
+  async attributeValueChangesByInput(
+    tx: Prisma.TransactionClient,
+    inputs: AttributeValueChangeInput[],
+  ): Promise<(AuditChange | null)[]> {
     const blockUuids = new Set<string>();
     const fileKeys = new Set<string>();
 
@@ -117,10 +122,9 @@ export class AuditLogService {
       ),
     };
 
-    return inputs.flatMap(({ attribute, before, after }) => {
-      const change = buildAttributeChange(attribute, before, after, lookups);
-      return change === null ? [] : [change];
-    });
+    return inputs.map(({ attribute, before, after }) =>
+      buildAttributeChange(attribute, before, after, lookups),
+    );
   }
 
   async logFormInteraction(

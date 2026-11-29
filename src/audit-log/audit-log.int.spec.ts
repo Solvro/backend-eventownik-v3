@@ -86,6 +86,8 @@ describe("AuditLog (integration)", () => {
         entityUuid: event.uuid,
         entityLabel: event.name,
       });
+    });
+    await prisma.$transaction(async (tx) => {
       await service.record(tx, {
         eventUuid: event.uuid,
         action: AuditAction.EventUpdated,

@@ -24,13 +24,13 @@ An entry stores snapshots, so it stays readable after the entity is renamed or d
 
 Change kinds:
 
-| kind      | fields                   | used for                                         |
-| --------- | ------------------------ | ------------------------------------------------ |
-| `value`   | `from`, `to`             | scalar fields and scalar attribute values        |
-| `list`    | `added`, `removed`       | multi value fields (multiSelect, permissions...) |
-| `blocks`  | `added`, `removed`       | block attribute values, as `{uuid, name}`        |
-| `file`    | `from`, `to` as `{name}` | file and drawing values, never the storage key   |
-| `changed` | none                     | large fields whose value is not stored (content) |
+| kind      | fields                                                     | used for                                         |
+| --------- | ---------------------------------------------------------- | ------------------------------------------------ |
+| `value`   | `from`, `to`                                               | scalar fields and scalar attribute values        |
+| `list`    | `added`, `removed`                                         | multi value fields (multiSelect, permissions...) |
+| `blocks`  | `added`, `removed`                                         | block attribute values, as `{uuid, name}`        |
+| `file`    | `from`, `to` as `{name}` (`null` when the file is unknown) | file and drawing values, never the storage key   |
+| `changed` | none                                                       | large fields whose value is not stored (content) |
 
 Participant attribute changes also carry `attribute: {uuid, name, type}`.
 

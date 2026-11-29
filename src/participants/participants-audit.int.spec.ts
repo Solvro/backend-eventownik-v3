@@ -136,6 +136,18 @@ describe("ParticipantsService audit log (integration)", () => {
     });
   });
 
+  it("leaves no log row when the mutation fails", async () => {
+    const event = await createEvent();
+    await service.register(event.uuid, "duplicate@example.com");
+    const before = await entries(event.uuid);
+
+    await expect(
+      service.register(event.uuid, "duplicate@example.com"),
+    ).rejects.toThrow();
+
+    expect(await entries(event.uuid)).toHaveLength(before.length);
+  });
+
   it("logs only changed values on update and nothing when unchanged", async () => {
     const event = await createEvent();
     const text = await createAttribute(event.uuid, AttributeType.text, "Nick");

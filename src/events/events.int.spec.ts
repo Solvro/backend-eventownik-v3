@@ -825,8 +825,12 @@ describe("EventsService (integration)", () => {
           {
             kind: "list",
             field: "links",
-            added: [{ type: "general", url: "https://example.com/b" }],
-            removed: [{ type: "general", url: "https://example.com/a" }],
+            added: [
+              { type: "general", url: "https://example.com/b", label: null },
+            ],
+            removed: [
+              { type: "general", url: "https://example.com/a", label: null },
+            ],
           },
         ]),
       );

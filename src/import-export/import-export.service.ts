@@ -172,6 +172,12 @@ export class ImportExportService {
         { kind: "value", field: "format", from: null, to: format },
         {
           kind: "value",
+          field: "includeConsent",
+          from: null,
+          to: includeConsent,
+        },
+        {
+          kind: "value",
           field: "participants",
           from: null,
           to: participants.length,
@@ -308,27 +314,29 @@ export class ImportExportService {
       }
     }
 
-    await this.auditLog.record(this.prisma, {
-      eventUuid: eventId,
-      action: AuditAction.ParticipantsImported,
-      actor,
-      entityType: AuditEntityType.Participant,
-      changes: [
-        {
-          kind: "value",
-          field: "imported",
-          from: null,
-          to: importedParticipants.length,
-        },
-        {
-          kind: "value",
-          field: "skipped",
-          from: null,
-          to: skippedParticipants.length,
-        },
-      ],
-      correlationId,
-    });
+    if (importedParticipants.length > 0) {
+      await this.auditLog.record(this.prisma, {
+        eventUuid: eventId,
+        action: AuditAction.ParticipantsImported,
+        actor,
+        entityType: AuditEntityType.Participant,
+        changes: [
+          {
+            kind: "value",
+            field: "imported",
+            from: null,
+            to: importedParticipants.length,
+          },
+          {
+            kind: "value",
+            field: "skipped",
+            from: null,
+            to: skippedParticipants.length,
+          },
+        ],
+        correlationId,
+      });
+    }
 
     return { importedParticipants, skippedParticipants };
   }
