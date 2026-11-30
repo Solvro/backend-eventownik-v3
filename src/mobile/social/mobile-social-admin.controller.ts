@@ -1,3 +1,4 @@
+import type { Response } from "express";
 import { JwtAuthGuard } from "src/auth/jwt-auth.guard";
 import type { AuthUser } from "src/auth/jwt.strategy";
 import { RequirePermission } from "src/auth/permissions.decorator";
@@ -17,9 +18,18 @@ import {
   Post,
   Query,
   Req,
+  Res,
+  StreamableFile,
   UseGuards,
 } from "@nestjs/common";
-import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
+import {
+  ApiBearerAuth,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+  ApiTags,
+} from "@nestjs/swagger";
 
 import {
   BingoCompletionsQueryDto,
@@ -33,6 +43,7 @@ import {
 import { MobileBerealService } from "./mobile-bereal.service";
 import { MobileBingoService } from "./mobile-bingo.service";
 import { MobileChatService } from "./mobile-chat.service";
+import { MobilePhotoExportService } from "./mobile-photo-export.service";
 import { MobileSoundboardService } from "./mobile-soundboard.service";
 import { MobileTinderService } from "./mobile-tinder.service";
 import type {
@@ -61,6 +72,7 @@ export class MobileSocialAdminController {
     private readonly berealService: MobileBerealService,
     private readonly tinderService: MobileTinderService,
     private readonly soundboardService: MobileSoundboardService,
+    private readonly photoExportService: MobilePhotoExportService,
   ) {}
 
   // ---------------------------------------------------------------- Tinderownik
@@ -238,5 +250,32 @@ export class MobileSocialAdminController {
     @Param("slot", ParseIntPipe) slot: number,
   ): Promise<MobileSoundboardDto> {
     return this.soundboardService.clear(eventId, slot);
+  }
+
+  // ---------------------------------------------------------------- Photo export
+
+  @Get("photos/export")
+  @ApiOperation({
+    summary: "Download all bingo, BeerReal and soundboard photos as a zip",
+  })
+  @ApiParam({ name: "eventId", format: "uuid" })
+  @ApiOkResponse({
+    description: "Zip archive of the event's mobile app photos",
+    content: {
+      "application/zip": { schema: { type: "string", format: "binary" } },
+    },
+  })
+  @ApiNotFoundResponse({ description: "Event not found" })
+  async exportPhotos(
+    @Param("eventId", ParseUUIDPipe) eventId: string,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<StreamableFile> {
+    const { stream, fileName } =
+      await this.photoExportService.exportPhotos(eventId);
+    response.set({
+      "Content-Type": "application/zip",
+      "Content-Disposition": `attachment; filename="${fileName}"`,
+    });
+    return new StreamableFile(stream);
   }
 }

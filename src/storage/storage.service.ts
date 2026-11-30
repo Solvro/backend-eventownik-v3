@@ -1,10 +1,12 @@
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
 // eslint-disable-next-line unicorn/import-style
 import { extname } from "node:path";
+import type { Readable } from "node:stream";
 
 import { Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -62,6 +64,13 @@ export class StorageService {
     );
 
     return key;
+  }
+
+  async getStream(bucket: string, key: string): Promise<Readable> {
+    const { Body } = await this.client.send(
+      new GetObjectCommand({ Bucket: bucket, Key: key }),
+    );
+    return Body as Readable;
   }
 
   async delete(bucket: string, key: string): Promise<void> {

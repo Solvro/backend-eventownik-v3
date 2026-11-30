@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Readable } from "node:stream";
 import { StorageService } from "src/storage/storage.service";
 
 import {
@@ -162,6 +163,10 @@ export class MobileImageService {
     return key === null || key === undefined || key === ""
       ? null
       : this.storageService.getUrl(this.bucket, key);
+  }
+
+  async stream(key: string): Promise<Readable> {
+    return this.storageService.getStream(this.bucket, key);
   }
 
   async delete(key: string | null | undefined): Promise<void> {
