@@ -41,6 +41,7 @@ import { TicketsModule } from "./tickets/tickets.module";
           .default("development"),
         APP_DOMAIN: Joi.string().required(),
         FRONTEND_URL: Joi.string().required(),
+        API_PUBLIC_URL: Joi.string().required(),
         CORS_ORIGINS: Joi.string().required(),
         DATABASE_URL: Joi.string().required(),
         TRUST_PROXY: Joi.string().allow("").optional(),
@@ -65,7 +66,7 @@ import { TicketsModule } from "./tickets/tickets.module";
         S3_SECRET_KEY: Joi.string().required(),
         S3_BUCKET_EVENTS: Joi.string().required(),
         S3_BUCKET_FORMS: Joi.string().required(),
-        S3_PUBLIC_URL: Joi.string().required(),
+        S3_REGION: Joi.string().required(),
         UPLOAD_MAX_FILE_SIZE: Joi.number().default(10_485_760),
         UPLOAD_ALLOWED_MIME: Joi.string().default(
           "application/pdf,image/jpeg,image/png,image/webp,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
