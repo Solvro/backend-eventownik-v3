@@ -19,24 +19,43 @@ describe("StorageService", () => {
     expect(service).toBeDefined();
   });
 
-  describe("extractKey", () => {
-    const bucket = "test-bucket";
+  describe("getSignedUrl", () => {
+    it("signs a path-style GET url that expires in an hour", async () => {
+      const url = new URL(await service.getSignedUrl("forms", "some-key.png"));
 
-    it("returns the value unchanged when it has no URL prefix", () => {
+      expect(url.pathname).toBe("/forms/some-key.png");
+      expect(url.searchParams.get("X-Amz-Expires")).toBe("3600");
+      expect(url.searchParams.get("X-Amz-Signature")).not.toBeNull();
+    });
+  });
+
+  describe("extractKey", () => {
+    const bucket = "forms";
+
+    it("returns a bare key unchanged", () => {
       expect(service.extractKey(bucket, "some-key.png")).toBe("some-key.png");
     });
 
-    it("strips a single matching URL prefix", () => {
-      const url = service.getUrl(bucket, "some-key.png");
-      expect(service.extractKey(bucket, url)).toBe("some-key.png");
+    it("extracts the key from a public url", () => {
+      expect(
+        service.extractKey(bucket, "http://localhost:9002/forms/some-key.png"),
+      ).toBe("some-key.png");
     });
 
-    it("strips a doubled URL prefix, self-healing an already-corrupted value", () => {
-      const doubled = service.getUrl(
-        bucket,
-        service.getUrl(bucket, "some-key.png"),
-      );
+    it("extracts the key from a signed url of any host", () => {
+      const signed =
+        "https://s3.example.com/forms/some-key.png?X-Amz-Expires=3600&X-Amz-Signature=abc";
+      expect(service.extractKey(bucket, signed)).toBe("some-key.png");
+    });
+
+    it("strips a doubled url prefix, self-healing an already-corrupted value", () => {
+      const doubled =
+        "http://localhost:9002/forms/http://localhost:9002/forms/some-key.png";
       expect(service.extractKey(bucket, doubled)).toBe("some-key.png");
+    });
+
+    it("returns a malformed url unchanged", () => {
+      expect(service.extractKey(bucket, "http://")).toBe("http://");
     });
   });
 });
