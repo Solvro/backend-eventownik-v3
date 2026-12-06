@@ -38,6 +38,7 @@ import {
 import { EventCreateDto } from "./dto/event-create.dto";
 import { EventListingDto } from "./dto/event-listing.dto";
 import { EventUpdateDto } from "./dto/event-update.dto";
+import { EventWithParticipantCount } from "./dto/event-with-participant-count.dto";
 import { Event } from "./entities/event.entity";
 import { EventsService } from "./events.service";
 import { UploadPhoto } from "./utils/upload-photo.decorator";
@@ -53,11 +54,11 @@ export class EventsController {
 
   @Get()
   @ApiOperation({ summary: "Get list of events with pagination and filtering" })
-  @ApiPaginatedResponse(Event)
+  @ApiPaginatedResponse(EventWithParticipantCount)
   async findAll(
     @Query() dto: EventListingDto,
     @Request() request: { user: AuthUser },
-  ): Promise<PageDto<Event>> {
+  ): Promise<PageDto<EventWithParticipantCount>> {
     // z auth'em, zwracać swoje eventy / wszystkie dla superadmina
     const eventsIds = request.user.permissions.map((p) => p.eventId);
     return this.eventsService.findAll(dto, eventsIds, request.user.type);
@@ -86,10 +87,13 @@ export class EventsController {
   @RequirePermission(PermissionType.MANAGE_EVENT)
   @ApiOperation({ summary: "Get event by UUID" })
   @ApiParam({ name: "eventId", description: "UUID of the event" })
-  @ApiOkResponse({ description: "The event", type: Event })
+  @ApiOkResponse({
+    description: "The event",
+    type: EventWithParticipantCount,
+  })
   async findOne(
     @Param("eventId", ParseUUIDPipe) eventUUID: string,
-  ): Promise<Event> {
+  ): Promise<EventWithParticipantCount> {
     return this.eventsService.findOne(eventUUID);
   }
 
