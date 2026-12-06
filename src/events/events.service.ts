@@ -25,6 +25,7 @@ import { EventCreateDto } from "./dto/event-create.dto";
 import { EventListingDto } from "./dto/event-listing.dto";
 import { EventUpdateDto } from "./dto/event-update.dto";
 import { Event } from "./entities/event.entity";
+import { buildEventPhotoUrl } from "./utils/event-photo-url";
 
 const AUDITED_EVENT_FIELDS = [
   "name",
@@ -50,6 +51,7 @@ type EventWithLinks = Prisma.EventGetPayload<{ include: { links: true } }>;
 @Injectable()
 export class EventsService {
   private readonly bucket: string;
+  private readonly apiPublicUrl: string;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -58,9 +60,10 @@ export class EventsService {
     configService: ConfigService,
   ) {
     this.bucket = configService.getOrThrow<string>("S3_BUCKET_EVENTS");
+    this.apiPublicUrl = configService.getOrThrow<string>("API_PUBLIC_URL");
   }
 
-  private resolvePhotoUrl<T extends { photoKey: string | null }>(
+  private resolvePhotoUrl<T extends { uuid: string; photoKey: string | null }>(
     event: T,
   ): Omit<T, "photoKey"> & { photoUrl: string | null } {
     const { photoKey, ...rest } = event;
@@ -69,8 +72,24 @@ export class EventsService {
       photoUrl:
         photoKey == null
           ? null
-          : this.storageService.getUrl(this.bucket, photoKey),
+          : buildEventPhotoUrl(this.apiPublicUrl, event.uuid, photoKey),
     };
+  }
+
+  async getPhotoDownloadUrl(
+    eventUuid: string,
+    photoKey: string,
+  ): Promise<string> {
+    const event = await this.prisma.event.findUnique({
+      where: { uuid: eventUuid },
+      select: { photoKey: true },
+    });
+
+    if (event?.photoKey == null || event.photoKey !== photoKey) {
+      throw new NotFoundException("Event photo not found");
+    }
+
+    return this.storageService.getSignedUrl(this.bucket, photoKey);
   }
 
   private async recordEventAudit(
