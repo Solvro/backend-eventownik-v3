@@ -23,7 +23,7 @@ describe("Forms -> Participants Integration", () => {
   let mockStorageService: {
     upload: jest.Mock;
     delete: jest.Mock;
-    getUrl: jest.Mock;
+    getSignedUrl: jest.Mock;
     extractKey: jest.Mock;
   };
 
@@ -35,9 +35,10 @@ describe("Forms -> Participants Integration", () => {
     mockStorageService = {
       upload: jest.fn(),
       delete: jest.fn(),
-      getUrl: jest.fn(
-        (bucket: string, key: string) =>
-          `https://cdn.example.com/${bucket}/${key}`,
+      getSignedUrl: jest.fn(
+        // eslint-disable-next-line @typescript-eslint/require-await
+        async (bucket: string, key: string) =>
+          `https://cdn.example.com/${bucket}/${key}?signed=1`,
       ),
       extractKey: jest.fn((_bucket: string, value: string) => value),
     };

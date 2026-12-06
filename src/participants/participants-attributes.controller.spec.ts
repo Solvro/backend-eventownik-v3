@@ -39,7 +39,7 @@ describe("ParticipantsAttributesController", () => {
   };
 
   const mockStorageService = {
-    getUrl: jest.fn(),
+    getSignedUrl: jest.fn(),
   };
 
   const mockConfigService = {
@@ -121,7 +121,7 @@ describe("ParticipantsAttributesController", () => {
       mockPrismaService.participantAttribute.findFirst.mockResolvedValue({
         value: "test.pdf",
       });
-      mockStorageService.getUrl.mockReturnValue(
+      mockStorageService.getSignedUrl.mockResolvedValue(
         "https://storage.example.com/forms-bucket/test.pdf",
       );
       const response = mockResponseFunction();
@@ -133,7 +133,7 @@ describe("ParticipantsAttributesController", () => {
         response,
       );
 
-      expect(mockStorageService.getUrl).toHaveBeenCalledWith(
+      expect(mockStorageService.getSignedUrl).toHaveBeenCalledWith(
         "forms-bucket",
         "test.pdf",
       );
