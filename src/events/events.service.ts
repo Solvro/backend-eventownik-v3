@@ -325,13 +325,13 @@ export class EventsService {
         registerForm === null
           ? null
           : {
-            ...registerForm,
-            isCurrentlyOpen: isFormCurrentlyOpen(registerForm, {
-              registerFormUuid: event.registerFormUuid,
-              participantsLimit: event.participantsLimit,
-              participantsCount: _count.participants,
-            }),
-          },
+              ...registerForm,
+              isCurrentlyOpen: isFormCurrentlyOpen(registerForm, {
+                registerFormUuid: event.registerFormUuid,
+                participantsLimit: event.participantsLimit,
+                participantsCount: _count.participants,
+              }),
+            },
       registeredParticipantCount: _count.participants,
     });
   }
