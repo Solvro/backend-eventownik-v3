@@ -149,7 +149,14 @@ describe("EventsService", () => {
       } as unknown as EventListingDto;
 
       const mockCount = 1;
-      const mockEvents = [{ id: 1, name: "Test Event", createdAt: new Date() }];
+      const mockEvents = [
+        {
+          id: 1,
+          name: "Test Event",
+          createdAt: new Date(),
+          _count: { participants: 3 },
+        },
+      ];
       const mockAdmin = {
         id: 1,
         type: OrganizerType.organizer,
@@ -174,10 +181,17 @@ describe("EventsService", () => {
         skip: 0,
         take: 10,
         orderBy: [{ createdAt: "desc" }],
-        include: { links: true },
+        include: {
+          links: true,
+          _count: { select: { participants: true } },
+        },
       });
       expect(result.data).toEqual(
-        mockEvents.map((event) => ({ ...event, photoUrl: null })),
+        mockEvents.map(({ _count, ...event }) => ({
+          ...event,
+          photoUrl: null,
+          registeredParticipantCount: _count.participants,
+        })),
       );
       expect(result.meta.itemCount).toBe(mockCount);
     });
@@ -275,6 +289,7 @@ describe("EventsService", () => {
         id: 1,
         name: "Verified Event",
         verifiedAt: new Date(),
+        _count: { participants: 7 },
       };
 
       const mockCount = 1;
@@ -304,11 +319,18 @@ describe("EventsService", () => {
           skip: 0,
           take: 10,
           orderBy: [{ createdAt: "desc" }],
-          include: { links: true },
+          include: {
+            links: true,
+            _count: { select: { participants: true } },
+          },
         }),
       );
       expect(result.data).toEqual(
-        mockEvents.map((event) => ({ ...event, photoUrl: null })),
+        mockEvents.map(({ _count, ...event }) => ({
+          ...event,
+          photoUrl: null,
+          registeredParticipantCount: _count.participants,
+        })),
       );
       expect(result.meta.itemCount).toBe(mockCount);
     });
@@ -317,7 +339,12 @@ describe("EventsService", () => {
   describe("findOne", () => {
     it("should return event by UUID", async () => {
       const eventId = "123e4567-e89b-12d3-a456-426614174000";
-      const mockEvent = { uuid: eventId, name: "Test Event", photoKey: null };
+      const mockEvent = {
+        uuid: eventId,
+        name: "Test Event",
+        photoKey: null,
+        _count: { participants: 5 },
+      };
 
       (prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent);
 
@@ -326,11 +353,15 @@ describe("EventsService", () => {
         uuid: eventId,
         name: "Test Event",
         photoUrl: null,
+        registeredParticipantCount: 5,
       });
 
       expect(mockPrismaService.event.findUnique).toHaveBeenCalledWith({
         where: { uuid: eventId },
-        include: { links: true },
+        include: {
+          links: true,
+          _count: { select: { participants: true } },
+        },
       });
     });
 
@@ -340,6 +371,7 @@ describe("EventsService", () => {
         uuid: eventId,
         name: "Test Event",
         photoKey: "photo-123.png",
+        _count: { participants: 0 },
       };
 
       (prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent);
@@ -365,7 +397,10 @@ describe("EventsService", () => {
 
       expect(mockPrismaService.event.findUnique).toHaveBeenCalledWith({
         where: { uuid: eventId },
-        include: { links: true },
+        include: {
+          links: true,
+          _count: { select: { participants: true } },
+        },
       });
     });
   });
@@ -381,7 +416,7 @@ describe("EventsService", () => {
         slug: "elo-zelo",
         photoKey: null,
         registerForm: null,
-        _count: { participants: 0 },
+        _count: { participants: 2 },
       };
 
       (prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent);
@@ -395,6 +430,7 @@ describe("EventsService", () => {
         slug: "elo-zelo",
         registerForm: null,
         photoUrl: null,
+        registeredParticipantCount: 2,
       });
 
       expect(mockPrismaService.event.findUnique).toHaveBeenCalledWith({

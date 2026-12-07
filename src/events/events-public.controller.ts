@@ -10,7 +10,7 @@ import {
 } from "@nestjs/swagger";
 
 import { EventListingDto } from "./dto/event-listing.dto";
-import { Event } from "./entities/event.entity";
+import { EventWithParticipantCount } from "./dto/event-with-participant-count.dto";
 import { EventsService } from "./events.service";
 
 @ApiTags("Public")
@@ -22,16 +22,23 @@ export class PublicEventsController {
   @ApiOperation({
     summary: "Get list of public events with pagination and filtering",
   })
-  @ApiPaginatedResponse(Event)
-  async findAllPublic(@Query() dto: EventListingDto): Promise<PageDto<Event>> {
+  @ApiPaginatedResponse(EventWithParticipantCount)
+  async findAllPublic(
+    @Query() dto: EventListingDto,
+  ): Promise<PageDto<EventWithParticipantCount>> {
     return this.eventsService.findAllPublic(dto);
   }
 
   @Get(":slug")
   @ApiOperation({ summary: "Get public event by slug" })
   @ApiParam({ name: "slug", description: "Event slug" })
-  @ApiOkResponse({ description: "The public event", type: Event })
-  async findOnePublic(@Param("slug") slug: string): Promise<Event> {
+  @ApiOkResponse({
+    description: "The public event",
+    type: EventWithParticipantCount,
+  })
+  async findOnePublic(
+    @Param("slug") slug: string,
+  ): Promise<EventWithParticipantCount> {
     return this.eventsService.findOnePublic(slug);
   }
 }

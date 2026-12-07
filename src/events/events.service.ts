@@ -24,6 +24,7 @@ import { ConfigService } from "@nestjs/config";
 import { EventCreateDto } from "./dto/event-create.dto";
 import { EventListingDto } from "./dto/event-listing.dto";
 import { EventUpdateDto } from "./dto/event-update.dto";
+import { EventWithParticipantCount } from "./dto/event-with-participant-count.dto";
 import { Event } from "./entities/event.entity";
 
 const AUDITED_EVENT_FIELDS = [
@@ -117,6 +118,13 @@ export class EventsService {
     });
   }
 
+  private withParticipantCount<T extends { _count: { participants: number } }>(
+    event: T,
+  ): Omit<T, "_count"> & { registeredParticipantCount: number } {
+    const { _count, ...rest } = event;
+    return { ...rest, registeredParticipantCount: _count.participants };
+  }
+
   private superadminData(
     isVerified: boolean | undefined,
     isFeatured: boolean | undefined,
@@ -145,7 +153,7 @@ export class EventsService {
   private async findPage(
     query: EventListingDto,
     baseWhere: Prisma.EventWhereInput,
-  ): Promise<PageDto<Event>> {
+  ): Promise<PageDto<EventWithParticipantCount>> {
     const { skip, take, name, location, before, after, sort } = query;
     const where: Prisma.EventWhereInput = {
       ...baseWhere,
@@ -174,13 +182,16 @@ export class EventsService {
         orderBy,
         include: {
           links: true,
+          _count: { select: { participants: true } },
         },
       }),
     ]);
 
     const pageMetaDto = new PageMetaDto({ itemCount, pageOptionsDto: query });
     return new PageDto(
-      events.map((event) => this.resolvePhotoUrl(event)),
+      events.map((event) =>
+        this.withParticipantCount(this.resolvePhotoUrl(event)),
+      ),
       pageMetaDto,
     );
   }
@@ -189,14 +200,16 @@ export class EventsService {
     query: EventListingDto,
     eventsIds: string[],
     userType: OrganizerType,
-  ): Promise<PageDto<Event>> {
+  ): Promise<PageDto<EventWithParticipantCount>> {
     return this.findPage(
       query,
       userType === OrganizerType.superadmin ? {} : { uuid: { in: eventsIds } },
     );
   }
 
-  async findAllPublic(query: EventListingDto): Promise<PageDto<Event>> {
+  async findAllPublic(
+    query: EventListingDto,
+  ): Promise<PageDto<EventWithParticipantCount>> {
     return this.findPage(query, { isPublic: true, isVerified: true });
   }
 
@@ -267,12 +280,13 @@ export class EventsService {
     }
   }
 
-  async findOne(uuid: string): Promise<Event> {
+  async findOne(uuid: string): Promise<EventWithParticipantCount> {
     // TODO: superadmin dowolny, organizator swoje
     const event = await this.prisma.event.findUnique({
       where: { uuid },
       include: {
         links: true,
+        _count: { select: { participants: true } },
       },
     });
 
@@ -280,10 +294,10 @@ export class EventsService {
       throw new NotFoundException(`Event with UUID ${uuid} not found`);
     }
 
-    return this.resolvePhotoUrl(event);
+    return this.withParticipantCount(this.resolvePhotoUrl(event));
   }
 
-  async findOnePublic(slug: string): Promise<Event> {
+  async findOnePublic(slug: string): Promise<EventWithParticipantCount> {
     const event = await this.prisma.event.findUnique({
       where: {
         slug,
@@ -318,6 +332,7 @@ export class EventsService {
                 participantsCount: _count.participants,
               }),
             },
+      registeredParticipantCount: _count.participants,
     });
   }
 
