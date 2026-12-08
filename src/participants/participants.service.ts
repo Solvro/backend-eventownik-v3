@@ -1,3 +1,4 @@
+import { isUUID } from "class-validator";
 import { randomUUID } from "node:crypto";
 import { normalizeParticipantAttributeValue } from "src/attributes/attribute-value-normalizer";
 import { participantActor } from "src/audit-log/audit-actor";
@@ -33,6 +34,7 @@ import {
   Participant as PrismaParticipant,
 } from "src/generated/prisma/client";
 import { PrismaService } from "src/prisma/prisma.service";
+import { parseSortInput } from "src/common/utils/prisma.utility";
 import { StorageService } from "src/storage/storage.service";
 
 import {
@@ -71,6 +73,57 @@ function isFileLikeAttributeType(
   type: AttributeType | null | undefined,
 ): boolean {
   return type != null && FILE_LIKE_ATTRIBUTE_TYPES.includes(type);
+}
+
+const PARTICIPANT_SORT_FIELDS = ["email", "createdAt"];
+
+const SEARCHABLE_TEXT_ATTRIBUTE_TYPES: AttributeType[] = [
+  AttributeType.text,
+  AttributeType.textArea,
+  AttributeType.email,
+  AttributeType.tel,
+  AttributeType.select,
+  AttributeType.color,
+];
+
+function isListingFilterValue(
+  value: unknown,
+): value is string | number | boolean | null {
+  return (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  );
+}
+
+function toSortText(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+// Empty values always go last, regardless of direction
+function compareSortValues(
+  a: unknown,
+  b: unknown,
+  direction: "asc" | "desc",
+): number {
+  const aEmpty = a == null || a === "";
+  const bEmpty = b == null || b === "";
+  if (aEmpty || bEmpty) {
+    return Number(aEmpty) - Number(bEmpty);
+  }
+
+  const result =
+    a instanceof Date && b instanceof Date
+      ? a.getTime() - b.getTime()
+      : (typeof a === "number" || typeof a === "boolean") &&
+          typeof a === typeof b
+        ? Number(a) - Number(b)
+        : toSortText(a).localeCompare(toSortText(b), "pl", {
+            numeric: true,
+            sensitivity: "base",
+          });
+  return direction === "desc" ? -result : result;
 }
 
 export interface ParticipantCreationAudit {
@@ -745,85 +798,219 @@ export class ParticipantsService {
     eventUuid: string,
     query: ParticipantListingDto,
   ): Promise<PageDto<Participant>> {
-    const { skip, take, bonusAttributes: bonus_attributes, filters } = query;
+    const {
+      skip,
+      take = 10,
+      bonusAttributes: bonus_attributes,
+      filters,
+      search,
+      sort,
+    } = query;
 
-    let filterQuery: Prisma.ParticipantWhereInput = {};
-    if (filters != null) {
-      if (typeof filters === "string" && filters.length > 2000) {
+    let parsedFilters: unknown = filters ?? {};
+    if (typeof filters === "string") {
+      if (filters.length > 2000) {
         throw new BadRequestException("Filters string is too long");
       }
-
       try {
-        const parsedFilters: unknown =
-          typeof filters === "string" ? JSON.parse(filters) : filters;
-
-        if (typeof parsedFilters === "object" && parsedFilters != null) {
-          filterQuery = {
-            AND: Object.entries(parsedFilters as Record<string, unknown>)
-              .filter(([uuid]) =>
-                /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-                  uuid,
-                ),
-              )
-              .map(([attributeUuid, value]) => ({
-                attributes: {
-                  some: {
-                    attributeUuid,
-                    value: {
-                      equals: value as Prisma.InputJsonValue,
-                    },
-                  },
-                },
-              })),
-          };
-        }
+        parsedFilters = JSON.parse(filters);
       } catch {
         throw new BadRequestException("Invalid filters JSON");
       }
     }
+    if (
+      typeof parsedFilters !== "object" ||
+      parsedFilters === null ||
+      Array.isArray(parsedFilters)
+    ) {
+      throw new BadRequestException("Invalid filters JSON");
+    }
 
-    const where: Prisma.ParticipantWhereInput = {
-      eventUuid,
-      ...filterQuery,
-    };
+    // Values in one column are OR-ed, columns are AND-ed;
+    // null and "" match empty or missing values
+    const conditions: Prisma.ParticipantWhereInput[] = [];
+    for (const [attributeUuid, rawValue] of Object.entries(parsedFilters)) {
+      const values: unknown[] = Array.isArray(rawValue)
+        ? (rawValue as unknown[])
+        : [rawValue];
+      if (!isUUID(attributeUuid) || values.length === 0) {
+        continue;
+      }
+      if (!values.every((value) => isListingFilterValue(value))) {
+        throw new BadRequestException(
+          `Invalid filter value for attribute ${attributeUuid}`,
+        );
+      }
+      conditions.push({
+        OR: values.flatMap((value): Prisma.ParticipantWhereInput[] =>
+          value === null || value === ""
+            ? [
+                { attributes: { none: { attributeUuid } } },
+                {
+                  attributes: {
+                    some: { attributeUuid, value: { equals: Prisma.AnyNull } },
+                  },
+                },
+                {
+                  attributes: {
+                    some: { attributeUuid, value: { equals: "" } },
+                  },
+                },
+              ]
+            : [
+                {
+                  attributes: {
+                    some: { attributeUuid, value: { equals: value } },
+                  },
+                },
+                {
+                  attributes: {
+                    some: { attributeUuid, value: { array_contains: [value] } },
+                  },
+                },
+              ],
+        ),
+      });
+    }
+    if (search !== undefined && search !== "") {
+      conditions.push({
+        OR: [
+          { email: { contains: search, mode: "insensitive" } },
+          {
+            attributes: {
+              some: {
+                attribute: { type: { in: SEARCHABLE_TEXT_ATTRIBUTE_TYPES } },
+                value: { string_contains: search },
+              },
+            },
+          },
+          ...(Number.isFinite(Number(search))
+            ? [
+                {
+                  attributes: {
+                    some: {
+                      attribute: { type: AttributeType.number },
+                      value: { equals: Number(search) },
+                    },
+                  },
+                },
+              ]
+            : []),
+        ],
+      });
+    }
+    const where: Prisma.ParticipantWhereInput = { eventUuid, AND: conditions };
+
+    const normalizedSort = sort?.replaceAll(" ", "");
+    const attributeSortUuids = (normalizedSort ?? "")
+      .split(",")
+      .map((pair) => pair.split(":")[0])
+      .filter((field) => isUUID(field));
+    const orderBy = parseSortInput(normalizedSort, [
+      ...PARTICIPANT_SORT_FIELDS,
+      ...attributeSortUuids,
+    ]);
+    if (orderBy.length === 0) {
+      orderBy.push({ createdAt: "asc" });
+    }
+    orderBy.push({ uuid: "asc" });
 
     const bonusAttributesArray =
       bonus_attributes == null ? [] : bonus_attributes.split(",");
 
-    const [itemCount, participants] = await this.prisma.$transaction([
-      this.prisma.participant.count({ where }),
-      this.prisma.participant.findMany({
-        where,
-        skip,
-        take,
-        orderBy: { email: "asc" },
-        include: {
-          attributes: {
-            where: {
-              attribute: {
-                OR: [
-                  { showInList: true },
-                  { type: "block" },
-                  ...(bonusAttributesArray.length > 0
-                    ? [{ uuid: { in: bonusAttributesArray } }]
-                    : []),
-                ],
-              },
-            },
-            include: { attribute: true },
+    const include = {
+      attributes: {
+        where: {
+          attribute: {
+            OR: [
+              { showInList: true },
+              { type: AttributeType.block },
+              ...(bonusAttributesArray.length > 0
+                ? [{ uuid: { in: bonusAttributesArray } }]
+                : []),
+            ],
           },
-          consent: true,
         },
-      }),
-    ]);
+        include: { attribute: true },
+      },
+      consent: true,
+    } satisfies Prisma.ParticipantInclude;
 
-    const pageMetaDto = new PageMetaDto({ itemCount, pageOptionsDto: query });
+    if (attributeSortUuids.length === 0) {
+      const [itemCount, participants] = await this.prisma.$transaction([
+        this.prisma.participant.count({ where }),
+        this.prisma.participant.findMany({
+          where,
+          skip,
+          take,
+          orderBy,
+          include,
+        }),
+      ]);
 
-    const data = participants.map((participant) =>
-      this.mapToEntity(participant),
+      const pageMetaDto = new PageMetaDto({ itemCount, pageOptionsDto: query });
+      return new PageDto(
+        participants.map((participant) => this.mapToEntity(participant)),
+        pageMetaDto,
+      );
+    }
+
+    // Prisma cannot order by a JSON value of a related row:
+    // sort lightweight rows here, then load only the requested page
+    const rows = await this.prisma.participant.findMany({
+      where,
+      select: {
+        uuid: true,
+        email: true,
+        createdAt: true,
+        attributes: {
+          where: { attributeUuid: { in: attributeSortUuids } },
+          select: { attributeUuid: true, value: true },
+        },
+      },
+    });
+    const sortValue = (row: (typeof rows)[number], field: string): unknown =>
+      field === "uuid" || field === "email" || field === "createdAt"
+        ? row[field]
+        : row.attributes.find((attribute) => attribute.attributeUuid === field)
+            ?.value;
+    rows.sort((a, b) => {
+      for (const entry of orderBy) {
+        const [field, direction] = Object.entries(entry)[0];
+        // uuid tie-breaker compared like Postgres does, not with the locale collation
+        const result =
+          field === "uuid"
+            ? Number(a.uuid > b.uuid) - Number(a.uuid < b.uuid)
+            : compareSortValues(
+                sortValue(a, field),
+                sortValue(b, field),
+                direction,
+              );
+        if (result !== 0) {
+          return result;
+        }
+      }
+      return 0;
+    });
+
+    const pageUuids = rows.slice(skip, skip + take).map((row) => row.uuid);
+    const participants = await this.prisma.participant.findMany({
+      where: { uuid: { in: pageUuids } },
+      include,
+    });
+
+    const pageMetaDto = new PageMetaDto({
+      itemCount: rows.length,
+      pageOptionsDto: query,
+    });
+    return new PageDto(
+      participants
+        .toSorted(
+          (a, b) => pageUuids.indexOf(a.uuid) - pageUuids.indexOf(b.uuid),
+        )
+        .map((participant) => this.mapToEntity(participant)),
+      pageMetaDto,
     );
-
-    return new PageDto(data, pageMetaDto);
   }
 
   async findOne(
