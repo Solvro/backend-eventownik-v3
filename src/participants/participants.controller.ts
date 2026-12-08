@@ -21,6 +21,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
@@ -54,9 +55,16 @@ export class ParticipantsController {
 
   @Get()
   @RequirePermission(PermissionType.MANAGE_PARTICIPANT)
-  @ApiOperation({ summary: "Get all participants for a specific event" })
+  @ApiOperation({
+    summary: "Get all participants for a specific event",
+    description:
+      "Search, filters and sorting are applied before pagination, so data and meta always describe the filtered list. " +
+      "sort accepts email, createdAt or an attribute UUID (field:order, comma separated). " +
+      "Defaults to createdAt:asc, ties are broken by uuid. Empty attribute values are always sorted last.",
+  })
   @ApiParam({ name: "eventId", description: "UUID of the event" })
   @ApiPaginatedResponse(Participant)
+  @ApiBadRequestResponse({ description: "Invalid query parameters or filters" })
   async findAll(
     @Param("eventId", ParseUUIDPipe) eventUuid: string,
     @Query() query: ParticipantListingDto,
