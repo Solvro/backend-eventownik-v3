@@ -90,7 +90,7 @@
     "handlebars": "^4.7.9",
     "joi": "^18.0.2",
     "joy": "^0.1.1",
-    "nodemailer": "^8.0.7",
+    "nodemailer": "^10.6.6",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "pg": "^8.23.1",
