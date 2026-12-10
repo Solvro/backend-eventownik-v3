@@ -56,6 +56,9 @@
       "^.+\\.(t|j)s$": "ts-jest"
     }
   },
+  "overrides": {
+    "@darraghor/eslint-plugin-nestjs-typed": "7.3.0"
+  },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1054.0",
     "@aws-sdk/lib-storage": "^3.1054.0",
