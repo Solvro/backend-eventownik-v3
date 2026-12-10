@@ -32,7 +32,9 @@ const configValues: Record<string, string> = {
     {
       provide: StorageService,
       useValue: {
-        getUrl: (bucket: string, key: string) => `s3/${bucket}/${key}`,
+        // eslint-disable-next-line @typescript-eslint/require-await
+        getSignedUrl: async (bucket: string, key: string) =>
+          `s3/${bucket}/${key}`,
       },
     },
   ],

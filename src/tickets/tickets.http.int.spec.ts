@@ -2,7 +2,6 @@ import { JwtStrategy } from "src/auth/jwt.strategy";
 import { PermissionType } from "src/generated/prisma/enums";
 import { PrismaModule } from "src/prisma/prisma.module";
 import { PrismaService } from "src/prisma/prisma.service";
-import { StorageService } from "src/storage/storage.service";
 import request from "supertest";
 import type { App } from "supertest/types";
 
@@ -21,7 +20,7 @@ const JWT_SECRET = "tickets-http-int-secret";
 const configValues: Record<string, string> = {
   JWT_SECRET,
   FRONTEND_URL: "http://localhost:3000",
-  S3_BUCKET_EVENTS: "events",
+  API_PUBLIC_URL: "https://api.test",
 };
 
 @Global()
@@ -34,14 +33,8 @@ const configValues: Record<string, string> = {
         get: (key: string) => configValues[key],
       },
     },
-    {
-      provide: StorageService,
-      useValue: {
-        getUrl: (bucket: string, key: string) => `s3/${bucket}/${key}`,
-      },
-    },
   ],
-  exports: [ConfigService, StorageService],
+  exports: [ConfigService],
 })
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class
 class FakeInfrastructureModule {}

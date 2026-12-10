@@ -25,6 +25,9 @@ const ACTOR: AuditActor = {
   name: "Test Admin",
 };
 
+const photoUrl = (eventUuid: string, key: string) =>
+  `https://api.test/api/v3/public/events/${eventUuid}/photo/${key}`;
+
 describe("EventsService (integration)", () => {
   let service: EventsService;
   let prisma: PrismaService;
@@ -34,15 +37,19 @@ describe("EventsService (integration)", () => {
   const uploadedPhotoKeys: string[] = [];
 
   const mockStorageService = {
-    getUrl: jest.fn(
-      (bucket: string, key: string) => `https://cdn.test/${bucket}/${key}`,
+    getSignedUrl: jest.fn(
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async (bucket: string, key: string) =>
+        `https://s3.test/${bucket}/${key}?signed=1`,
     ),
     upload: jest.fn(),
     delete: jest.fn(),
   };
 
   const mockConfigService = {
-    getOrThrow: jest.fn(() => "events"),
+    getOrThrow: jest.fn((key: string) =>
+      key === "API_PUBLIC_URL" ? "https://api.test" : "events",
+    ),
   };
 
   beforeAll(async () => {
@@ -239,9 +246,7 @@ describe("EventsService (integration)", () => {
       );
 
       expect(mockStorageService.upload).toHaveBeenCalledWith("events", photo);
-      expect(event.photoUrl).toBe(
-        "https://cdn.test/events/uploaded-key-123.jpg",
-      );
+      expect(event.photoUrl).toBe(photoUrl(event.uuid, "uploaded-key-123.jpg"));
 
       const databaseEvent = await prisma.event.findUnique({
         where: { uuid: event.uuid },
@@ -385,7 +390,7 @@ describe("EventsService (integration)", () => {
         "events",
         "old-photo.jpg",
       );
-      expect(result.photoUrl).toBe("https://cdn.test/events/new-photo.jpg");
+      expect(result.photoUrl).toBe(photoUrl(event.uuid, "new-photo.jpg"));
 
       uploadedPhotoKeys.push("new-photo.jpg");
     });
@@ -542,7 +547,7 @@ describe("EventsService (integration)", () => {
 
       const result = await service.findOne(event.uuid);
 
-      expect(result.photoUrl).toBe("https://cdn.test/events/my-photo.jpg");
+      expect(result.photoUrl).toBe(photoUrl(event.uuid, "my-photo.jpg"));
       expect(result).not.toHaveProperty("photoKey");
     });
 
@@ -624,7 +629,7 @@ describe("EventsService (integration)", () => {
       const photo1Event = result.data.find(
         (event) => event.uuid === event1.uuid,
       );
-      expect(photo1Event?.photoUrl).toBe("https://cdn.test/events/photo1.jpg");
+      expect(photo1Event?.photoUrl).toBe(photoUrl(event1.uuid, "photo1.jpg"));
 
       const photo2Event = result.data.find(
         (event) => event.uuid === event2.uuid,
@@ -672,7 +677,7 @@ describe("EventsService (integration)", () => {
       if (found == null) {
         return;
       }
-      expect(found.photoUrl).toBe("https://cdn.test/events/public-photo.jpg");
+      expect(found.photoUrl).toBe(photoUrl(event.uuid, "public-photo.jpg"));
     });
   });
 
@@ -751,7 +756,7 @@ describe("EventsService (integration)", () => {
 
     it("resolves photoKey to url", async () => {
       const admin = await createAdmin();
-      const _event = await createEvent(admin.uuid, {
+      const event = await createEvent(admin.uuid, {
         slug: "photo-public-slug",
         isPublic: true,
         photoKey: "public-event-photo.jpg",
@@ -760,7 +765,7 @@ describe("EventsService (integration)", () => {
       const result = await service.findOnePublic("photo-public-slug");
 
       expect(result.photoUrl).toBe(
-        "https://cdn.test/events/public-event-photo.jpg",
+        photoUrl(event.uuid, "public-event-photo.jpg"),
       );
     });
   });
@@ -834,6 +839,48 @@ describe("EventsService (integration)", () => {
           },
         ]),
       );
+    });
+  });
+
+  describe("getPhotoDownloadUrl", () => {
+    it("returns a signed url for the current photo key", async () => {
+      const admin = await createAdmin();
+      const event = await createEvent(admin.uuid, { photoKey: "current.jpg" });
+
+      const url = await service.getPhotoDownloadUrl(event.uuid, "current.jpg");
+
+      expect(mockStorageService.getSignedUrl).toHaveBeenCalledWith(
+        "events",
+        "current.jpg",
+      );
+      expect(url).toBe("https://s3.test/events/current.jpg?signed=1");
+    });
+
+    it("rejects a key that is no longer the current photo", async () => {
+      const admin = await createAdmin();
+      const event = await createEvent(admin.uuid, { photoKey: "current.jpg" });
+
+      await expect(
+        service.getPhotoDownloadUrl(event.uuid, "replaced.jpg"),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it("rejects an event without a photo", async () => {
+      const admin = await createAdmin();
+      const event = await createEvent(admin.uuid);
+
+      await expect(
+        service.getPhotoDownloadUrl(event.uuid, "any.jpg"),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it("rejects an unknown event", async () => {
+      await expect(
+        service.getPhotoDownloadUrl(
+          "00000000-0000-4000-8000-000000000000",
+          "any.jpg",
+        ),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 });

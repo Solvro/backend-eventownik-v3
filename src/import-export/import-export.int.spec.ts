@@ -65,7 +65,7 @@ describe("Import/Export Integration", () => {
         {
           provide: StorageService,
           useValue: {
-            getUrl: jest.fn(),
+            getSignedUrl: jest.fn(),
             extractKey: jest.fn((_bucket: string, value: string) => value),
           },
         },

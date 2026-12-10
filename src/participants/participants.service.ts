@@ -110,27 +110,44 @@ export class ParticipantsService {
     private readonly auditLog: AuditLogService,
   ) {}
 
-  private mapToEntity(participant: ParticipantWithRelations): Participant {
+  private async resolveFileValue<T>(
+    attributeType: AttributeType | undefined,
+    value: T,
+  ): Promise<T | string> {
+    if (
+      isFileLikeAttributeType(attributeType) &&
+      typeof value === "string" &&
+      value.length > 0
+    ) {
+      return this.storageService.getSignedUrl(
+        this.configService.getOrThrow<string>("S3_BUCKET_FORMS"),
+        value,
+      );
+    }
+    return value;
+  }
+
+  private async mapToEntity(
+    participant: ParticipantWithRelations,
+  ): Promise<Participant> {
+    const attributes = await Promise.all(
+      (participant.attributes ?? []).map(async (attribute) => ({
+        uuid: attribute.attributeUuid,
+        name: attribute.attribute?.name ?? "",
+        value: await this.resolveFileValue(
+          attribute.attribute?.type,
+          attribute.value,
+        ),
+        createdAt: attribute.createdAt,
+        updatedAt: attribute.updatedAt,
+      })),
+    );
+
     return {
       uuid: participant.uuid,
       email: participant.email,
       createdAt: participant.createdAt,
-      attributes:
-        participant.attributes?.map((attribute) => ({
-          uuid: attribute.attributeUuid,
-          name: attribute.attribute?.name ?? "",
-          value:
-            isFileLikeAttributeType(attribute.attribute?.type) &&
-            typeof attribute.value === "string" &&
-            attribute.value.length > 0
-              ? this.storageService.getUrl(
-                  this.configService.getOrThrow("S3_BUCKET_FORMS"),
-                  attribute.value,
-                )
-              : attribute.value,
-          createdAt: attribute.createdAt,
-          updatedAt: attribute.updatedAt,
-        })) ?? [],
+      attributes,
       emails: participant.emails?.map((emailStatus) => ({
         uuid: emailStatus.uuid,
         status: emailStatus.status,
@@ -819,8 +836,8 @@ export class ParticipantsService {
 
     const pageMetaDto = new PageMetaDto({ itemCount, pageOptionsDto: query });
 
-    const data = participants.map((participant) =>
-      this.mapToEntity(participant),
+    const data = await Promise.all(
+      participants.map(async (participant) => this.mapToEntity(participant)),
     );
 
     return new PageDto(data, pageMetaDto);
@@ -881,18 +898,17 @@ export class ParticipantsService {
       throw new NotFoundException("Participant not found");
     }
 
-    const bucket = this.configService.getOrThrow<string>("S3_BUCKET_FORMS");
     return {
       ...participant,
-      attributes: participant.attributes.map((attribute) => ({
-        ...attribute,
-        value:
-          isFileLikeAttributeType(attribute.attribute.type) &&
-          typeof attribute.value === "string" &&
-          attribute.value.length > 0
-            ? this.storageService.getUrl(bucket, attribute.value)
-            : attribute.value,
-      })),
+      attributes: await Promise.all(
+        participant.attributes.map(async (attribute) => ({
+          ...attribute,
+          value: await this.resolveFileValue(
+            attribute.attribute.type,
+            attribute.value,
+          ),
+        })),
+      ),
     };
   }
 

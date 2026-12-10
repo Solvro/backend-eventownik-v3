@@ -81,7 +81,7 @@ export class ParticipantsAttributesController {
       throw new NotFoundException("Attribute doesn't have a file");
     }
 
-    const fileUrl = this.storageService.getUrl(
+    const fileUrl = await this.storageService.getSignedUrl(
       this.configService.getOrThrow<string>("S3_BUCKET_FORMS"),
       participantAttribute.value,
     );

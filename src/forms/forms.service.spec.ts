@@ -88,7 +88,7 @@ describe("FormsService", () => {
   const mockStorageService = {
     upload: jest.fn(),
     delete: jest.fn(),
-    getUrl: jest.fn(),
+    getSignedUrl: jest.fn(),
   };
 
   const mockConfigService = {

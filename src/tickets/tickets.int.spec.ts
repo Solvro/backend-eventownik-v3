@@ -5,7 +5,6 @@ import { EmailContentParserService } from "src/emails/email-content-parser.servi
 import type { EmailTemplateForParsing } from "src/emails/email-content-parser.service";
 import { LogTrigger } from "src/generated/prisma/client";
 import { PrismaService } from "src/prisma/prisma.service";
-import { StorageService } from "src/storage/storage.service";
 
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -64,17 +63,11 @@ describe("Tickets (integration)", () => {
       if (key === "FRONTEND_URL") {
         return "http://localhost:3000";
       }
-      if (key === "S3_BUCKET_EVENTS") {
-        return "events";
+      if (key === "API_PUBLIC_URL") {
+        return "https://api.test";
       }
       throw new Error(`Unexpected config key requested in test: ${key}`);
     }),
-  };
-
-  const mockStorageService = {
-    getUrl: jest.fn(
-      (bucket: string, key: string) => `https://s3/${bucket}/${key}`,
-    ),
   };
 
   beforeAll(async () => {
@@ -88,7 +81,6 @@ describe("Tickets (integration)", () => {
         EmailContentParserService,
         PrismaService,
         { provide: ConfigService, useValue: mockConfigService },
-        { provide: StorageService, useValue: mockStorageService },
       ],
     }).compile();
 
@@ -511,7 +503,7 @@ describe("Tickets (integration)", () => {
           endDate: event.endDate,
           location: "Wroclaw",
           primaryColor: null,
-          photoUrl: "https://s3/events/photo.png",
+          photoUrl: `https://api.test/api/v3/public/events/${event.uuid}/photo/photo.png`,
         },
       });
     });

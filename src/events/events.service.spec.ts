@@ -66,6 +66,9 @@ const ACTOR: AuditActor = {
   name: "Test Admin",
 };
 
+const photoUrl = (eventUuid: string, key: string) =>
+  `https://api.test/api/v3/public/events/${eventUuid}/photo/${key}`;
+
 describe("EventsService", () => {
   let service: EventsService;
   let prisma: PrismaService;
@@ -89,15 +92,15 @@ describe("EventsService", () => {
   };
 
   const mockStorageService = {
-    getUrl: jest.fn(
-      (bucket: string, key: string) => `https://cdn.test/${bucket}/${key}`,
-    ),
+    getSignedUrl: jest.fn(),
     upload: jest.fn(),
     delete: jest.fn(),
   };
 
   const mockConfigService = {
-    getOrThrow: jest.fn(() => BUCKET),
+    getOrThrow: jest.fn((key: string) =>
+      key === "API_PUBLIC_URL" ? "https://api.test" : BUCKET,
+    ),
   };
 
   beforeEach(async () => {
@@ -378,11 +381,7 @@ describe("EventsService", () => {
 
       const result = await service.findOne(eventId);
 
-      expect(mockStorageService.getUrl).toHaveBeenCalledWith(
-        BUCKET,
-        "photo-123.png",
-      );
-      expect(result.photoUrl).toBe(`https://cdn.test/${BUCKET}/photo-123.png`);
+      expect(result.photoUrl).toBe(photoUrl(eventId, "photo-123.png"));
       expect(result).not.toHaveProperty("photoKey");
     });
 
@@ -563,9 +562,7 @@ describe("EventsService", () => {
       expect(dataArgument(mockPrismaService.event.create).photoKey).toBe(
         "uploaded-key.png",
       );
-      expect(result.photoUrl).toBe(
-        `https://cdn.test/${BUCKET}/uploaded-key.png`,
-      );
+      expect(result.photoUrl).toBe(photoUrl(result.uuid, "uploaded-key.png"));
     });
 
     it("should delete uploaded photo if creation fails", async () => {
@@ -672,7 +669,7 @@ describe("EventsService", () => {
         BUCKET,
         "old-key.png",
       );
-      expect(result.photoUrl).toBe(`https://cdn.test/${BUCKET}/new-key.png`);
+      expect(result.photoUrl).toBe(photoUrl(eventUuid, "new-key.png"));
     });
 
     it("should remove photo when photoUrl is null", async () => {

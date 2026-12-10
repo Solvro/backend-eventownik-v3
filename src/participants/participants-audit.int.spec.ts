@@ -34,7 +34,10 @@ describe("ParticipantsService audit log (integration)", () => {
           provide: StorageService,
           useValue: {
             delete: jest.fn(),
-            getUrl: jest.fn((_bucket: string, key: string) => key),
+            getSignedUrl: jest.fn(
+              // eslint-disable-next-line @typescript-eslint/require-await
+              async (_bucket: string, key: string) => key,
+            ),
             extractKey: jest.fn((_bucket: string, value: string) => value),
           },
         },

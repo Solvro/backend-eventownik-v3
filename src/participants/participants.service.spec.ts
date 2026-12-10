@@ -79,9 +79,10 @@ describe("ParticipantsService", () => {
   const mockStorageService = {
     upload: jest.fn(),
     delete: jest.fn(),
-    getUrl: jest.fn(
-      (bucket: string, key: string) =>
-        `https://cdn.example.com/${bucket}/${key}`,
+    getSignedUrl: jest.fn(
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async (bucket: string, key: string) =>
+        `https://cdn.example.com/${bucket}/${key}?signed=1`,
     ),
     extractKey: jest.fn((_bucket: string, value: string) => value),
   };
@@ -740,7 +741,7 @@ describe("ParticipantsService", () => {
       const result = await service.findOne("event-123", "part-123");
 
       expect(result.attributes[0].value).toBe(
-        "https://cdn.example.com/test-bucket/drawing-key.png",
+        "https://cdn.example.com/test-bucket/drawing-key.png?signed=1",
       );
     });
   });
@@ -767,7 +768,7 @@ describe("ParticipantsService", () => {
       const result = await service.findOnePublic("event-123", "part-123", []);
 
       expect(result.attributes[0].value).toBe(
-        "https://cdn.example.com/test-bucket/resume.pdf",
+        "https://cdn.example.com/test-bucket/resume.pdf?signed=1",
       );
       expect(result.attributes[1].value).toBe("hello");
     });

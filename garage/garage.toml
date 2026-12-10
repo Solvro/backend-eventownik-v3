@@ -8,9 +8,5 @@ rpc_public_addr = "127.0.0.1:3901"
 rpc_secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 [s3_api]
-s3_region = "auto"
+s3_region = "garage"
 api_bind_addr = "[::]:3900"
-
-[s3_web]
-bind_addr = "[::]:3902"
-root_domain = ".web.garage.localhost"

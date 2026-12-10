@@ -1,42 +1,57 @@
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 // eslint-disable-next-line unicorn/import-style
 import { extname } from "node:path";
 
 import { Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 
+const SIGNED_URL_TTL_SECONDS = 3600;
+const ABSOLUTE_URL_PATTERN = /^https?:\/\//i;
+
 @Injectable()
 export class StorageService {
   private readonly client: S3Client;
-  private readonly publicUrl: string;
   private readonly logger = new Logger(StorageService.name);
 
   constructor(private readonly configService: ConfigService) {
     this.client = new S3Client({
       endpoint: this.configService.getOrThrow<string>("S3_ENDPOINT"),
-      region: "auto",
+      region: this.configService.getOrThrow<string>("S3_REGION"),
       forcePathStyle: true,
       credentials: {
         accessKeyId: this.configService.getOrThrow<string>("S3_ACCESS_KEY"),
         secretAccessKey: this.configService.getOrThrow<string>("S3_SECRET_KEY"),
       },
     });
-    this.publicUrl = this.configService.getOrThrow<string>("S3_PUBLIC_URL");
   }
 
-  getUrl(bucket: string, key: string): string {
-    return `${this.publicUrl}/${bucket}/${key}`;
+  async getSignedUrl(bucket: string, key: string): Promise<string> {
+    return getSignedUrl(
+      this.client,
+      new GetObjectCommand({ Bucket: bucket, Key: key }),
+      { expiresIn: SIGNED_URL_TTL_SECONDS },
+    );
   }
 
   extractKey(bucket: string, value: string): string {
-    const prefix = `${this.publicUrl}/${bucket}/`;
+    const bucketPrefix = `${bucket}/`;
     let key = value;
-    while (key.startsWith(prefix)) {
-      key = key.slice(prefix.length);
+    while (ABSOLUTE_URL_PATTERN.test(key)) {
+      let path: string;
+      try {
+        path = new URL(key).pathname.slice(1);
+      } catch {
+        return key;
+      }
+      key = path.startsWith(bucketPrefix)
+        ? path.slice(bucketPrefix.length)
+        : path;
     }
     return key;
   }
