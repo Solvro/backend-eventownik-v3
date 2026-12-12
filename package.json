@@ -56,11 +56,21 @@
       "^.+\\.(t|j)s$": "ts-jest"
     }
   },
+  "overrides": {
+    "@darraghor/eslint-plugin-nestjs-typed": "7.3.0",
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.1"
+    },
+    "nunjucks": {
+      "chokidar": "^4.0.3"
+    }
+  },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1054.0",
     "@aws-sdk/lib-storage": "^3.1054.0",
     "@aws-sdk/s3-request-presigner": "^3.1103.0",
-    "@nestjs-modules/mailer": "^2.3.4",
+    "@nestjs-modules/mailer": "^3.0.2",
     "@nestjs/bullmq": "^11.0.4",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.2",
@@ -87,7 +97,7 @@
     "handlebars": "^4.7.9",
     "joi": "^18.0.2",
     "joy": "^0.1.1",
-    "nodemailer": "^8.0.7",
+    "nodemailer": "^10.6.6",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "pg": "^8.23.1",
