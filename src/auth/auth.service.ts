@@ -1,5 +1,6 @@
 import bcrypt from "bcrypt";
 import { createHash, randomBytes } from "node:crypto";
+import { generateToken } from "src/common/utils/token.util";
 import { Admin } from "src/generated/prisma/client";
 
 import {
@@ -86,8 +87,8 @@ export class AuthService {
   }
 
   private async generateRefreshToken(adminUuid: string): Promise<string> {
-    const refreshToken = randomBytes(64).toString("hex");
-    const hashedToken = createHash("sha256").update(refreshToken).digest("hex");
+    const { token: refreshToken, hashedToken } = generateToken();
+
     const ttlDays = this.configService.getOrThrow<number>(
       "REFRESH_TOKEN_TTL_DAYS",
     );

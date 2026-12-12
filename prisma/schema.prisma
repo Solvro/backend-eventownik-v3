@@ -464,3 +464,26 @@ model ParticipantLoginCode {
   expiresAt DateTime @map("expires_at")
   createdAt DateTime @default(now()) @map("created_at")
 }
+
+model ParticipantAccount {
+  uuid        String   @id @default(uuid())
+  email       String   @unique
+  createdAt   DateTime @default(now())
+  lastLoginAt DateTime @default(now())
+
+  refreshToken ParticipantRefreshToken[]
+}
+
+model ParticipantRefreshToken {
+  uuid        String   @id @default(uuid())
+  accountUuid String
+  token       String   @unique
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime
+
+  account ParticipantAccount @relation(fields: [accountUuid], references: [uuid], onDelete: Cascade)
+
+  @@index([accountUuid])
+  @@index([expiresAt])
+  @@map("ParticipantSessions")
+}

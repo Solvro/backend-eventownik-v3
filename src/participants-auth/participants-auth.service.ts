@@ -1,10 +1,15 @@
 import { createHmac, randomInt } from "node:crypto";
+import { TokenResponseDto } from "src/auth/dto/token-response.dto";
+import { generateToken } from "src/common/utils/token.util";
 import { ParticipantsService } from "src/participants/participants.service";
 import { PrismaService } from "src/prisma/prisma.service";
 
-import { Injectable } from "@nestjs/common";
+import { Injectable, UnauthorizedException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { JwtService } from "@nestjs/jwt";
 
+import { CodeVerificationRequestDTO } from "./dto/code-verification-rquest.dto";
+import { ParticipantTokenResponseDto } from "./dto/participant-token-response.dto";
 import { RequestLoginCodeRequestDTO } from "./dto/request-code-request.dto";
 
 @Injectable()
@@ -13,6 +18,7 @@ export class ParticipantsAuthService {
     private readonly prisma: PrismaService,
     private readonly participantsService: ParticipantsService,
     private readonly configService: ConfigService,
+    private readonly jwtService: JwtService,
   ) {}
 
   async sendLoginCode(
@@ -48,6 +54,57 @@ export class ParticipantsAuthService {
     console.log(loginCode);
   }
 
+  async vrifyCode(
+    codeVerificationRequestDTO: CodeVerificationRequestDTO,
+  ): Promise<ParticipantTokenResponseDto> {
+    const { email, code } = codeVerificationRequestDTO;
+
+    const result = await this.prisma.participantLoginCode.updateMany({
+      where: { email, attempts: { lt: 5 }, expiresAt: { gt: new Date() } },
+      data: { attempts: { increment: 1 } },
+    });
+
+    if (!result.count) {
+      throw new UnauthorizedException("Invalid or expired login code");
+    }
+
+    const codeHash = this.hashLoginCode(email, code);
+
+    const consumed = await this.prisma.participantLoginCode.deleteMany({
+      where: {
+        email,
+        codeHash,
+        expiresAt: { gt: new Date() },
+      },
+    });
+
+    if (!consumed.count) {
+      throw new UnauthorizedException("Invalid or expired login code");
+    }
+
+    const participantAccount = await this.prisma.participantAccount.upsert({
+      where: { email },
+      create: { email },
+      update: {},
+    });
+
+    const payload = {
+      email: participantAccount.email,
+      sub: participantAccount.uuid,
+    };
+    const accessToken = this.jwtService.sign(payload);
+
+    const refreshToken = await this.generateRefreshToken(
+      participantAccount.uuid,
+    );
+
+    return { access_token: accessToken, refresh_token: refreshToken };
+  }
+
+  // async refresh(): Promise<void> {}
+
+  // async logout(): Promise<void> {}
+
   generateLoginCode(): string {
     return randomInt(0, 1_000_000).toString().padStart(6, "0");
   }
@@ -59,5 +116,23 @@ export class ParticipantsAuthService {
     )
       .update(`${email}:${code}`)
       .digest("hex");
+  }
+
+  async generateRefreshToken(accountUuid: string) {
+    const { token, hashedToken } = generateToken();
+
+    const ttlDays = this.configService.getOrThrow<number>(
+      "PARTICIPANT_REFRESH_TOKEN_TTL_DAYS",
+    );
+
+    await this.prisma.participantRefreshToken.create({
+      data: {
+        accountUuid,
+        token: hashedToken,
+        expiresAt: new Date(Date.now() + ttlDays),
+      },
+    });
+
+    return token;
   }
 }
