@@ -3,10 +3,12 @@ import {
   IsBoolean,
   IsDate,
   IsEmail,
-  IsNumber,
+  IsInt,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateNested,
 } from "class-validator";
@@ -14,6 +16,8 @@ import {
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
 import { EventLinkCreateDto } from "./event-link-create.dto";
+
+export const PARTICIPANTS_LIMIT_MAX = 1_000_000;
 
 export class EventCreateDto {
   @ApiProperty({
@@ -75,12 +79,17 @@ export class EventCreateDto {
 
   @ApiPropertyOptional({
     description: "Participants limit for the event",
-    type: Number,
+    type: "integer",
+    minimum: 1,
+    maximum: PARTICIPANTS_LIMIT_MAX,
+    nullable: true,
     example: 100,
   })
   @IsOptional()
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
+  @Min(1)
+  @Max(PARTICIPANTS_LIMIT_MAX)
   participantsLimit?: number | null;
 
   @ApiPropertyOptional({
