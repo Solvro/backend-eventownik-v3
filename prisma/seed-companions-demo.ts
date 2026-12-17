@@ -27,7 +27,8 @@ const prisma = new PrismaClient({
 });
 
 function tag(dataId: string, label: string) {
-  return `<span data-type="mention" data-id="${dataId}">${label}</span>`;
+  // Same markup as the dashboard editor saves, which reads the tag text from data-label
+  return `<span data-type="mention" data-id="${dataId}" data-label="${label}" data-mention-suggestion-char="/">${label}</span>`;
 }
 
 async function main() {
