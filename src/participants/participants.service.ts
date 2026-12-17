@@ -60,6 +60,8 @@ type ParticipantWithRelations = PrismaParticipant & {
     email?: EmailTemplate | null;
   })[];
   consent?: ParticipantConsent | null;
+  companionOf?: { uuid: string; email: string } | null;
+  companions?: { uuid: string; email: string }[];
 };
 
 const FILE_LIKE_ATTRIBUTE_TYPES: AttributeType[] = [
@@ -76,6 +78,7 @@ function isFileLikeAttributeType(
 export interface ParticipantCreationAudit {
   actor: AuditActor;
   action:
+    | typeof AuditAction.ParticipantRegistered
     | typeof AuditAction.ParticipantCreated
     | typeof AuditAction.ParticipantImported;
   correlationId?: string;
@@ -164,6 +167,12 @@ export class ParticipantsService {
             gdprConsent: participant.consent !== null,
             gdprConsentAt: participant.consent?.gdprConsentedAt ?? null,
           }),
+      ...(participant.companionOf === undefined
+        ? {}
+        : { companionOf: participant.companionOf }),
+      ...(participant.companions === undefined
+        ? {}
+        : { companions: participant.companions }),
     };
   }
 
@@ -327,10 +336,17 @@ export class ParticipantsService {
       trustedFileValues?: boolean;
       consent?: ParticipantConsentInput;
       audit?: ParticipantCreationAudit;
+      /**
+       * Runs inside the caller's transaction. The caller then emits the registered event
+       * itself, after its transaction commits.
+       */
+      tx?: Prisma.TransactionClient;
+      /** Registers the participant as a companion of another participant */
+      companionOf?: { uuid: string; email: string };
     } = {},
   ): Promise<Participant> {
     try {
-      const participant = await this.prisma.$transaction(async (tx) => {
+      const createParticipant = async (tx: Prisma.TransactionClient) => {
         const event = await tx.event.findUnique({ where: { uuid: eventUuid } });
         if (event == null) {
           throw new NotFoundException(`Event NOT FOUND`);
@@ -346,6 +362,7 @@ export class ParticipantsService {
           data: {
             email,
             eventUuid,
+            companionOfUuid: options.companionOf?.uuid,
             attributes: {
               create: attributesToCreate,
             },
@@ -394,13 +411,29 @@ export class ParticipantsService {
           entityLabel: createdParticipant.email,
           changes: [
             { kind: "value", field: "email", from: null, to: email },
+            ...(options.companionOf === undefined
+              ? []
+              : [
+                  {
+                    kind: "value" as const,
+                    field: "companionOf",
+                    from: null,
+                    to: options.companionOf.email,
+                  },
+                ]),
             ...attributeChanges,
           ],
           correlationId: options.audit?.correlationId,
         });
 
         return this.mapToEntity(createdParticipant);
-      });
+      };
+
+      if (options.tx !== undefined) {
+        return await createParticipant(options.tx);
+      }
+
+      const participant = await this.prisma.$transaction(createParticipant);
 
       this.eventEmitter.emit(
         PARTICIPANT_REGISTERED_EVENT,
@@ -425,12 +458,23 @@ export class ParticipantsService {
     eventUuid: string,
     participantUuid: string,
     updateDto: ParticipantUpdateDto,
-    options: { trustedFileValues?: boolean; actor: AuditActor },
+    options: {
+      trustedFileValues?: boolean;
+      actor: AuditActor;
+      /**
+       * Runs inside the caller's transaction. The work that has to wait for the commit (deleting
+       * replaced files, emitting events) is pushed to `afterCommit` for the caller to run.
+       */
+      tx?: Prisma.TransactionClient;
+      afterCommit?: (() => Promise<void>)[];
+    },
   ): Promise<Participant> {
     const { participantAttributes, ...updates } = updateDto;
     const { actor: requestedActor } = options;
 
-    const participant = await this.prisma.participant.findUnique({
+    const participant = await (
+      options.tx ?? this.prisma
+    ).participant.findUnique({
       where: { uuid: participantUuid },
     });
 
@@ -448,7 +492,7 @@ export class ParticipantsService {
       const fileKeysToDelete: string[] = [];
       let savedAttributes: Prisma.ParticipantAttributeUncheckedCreateWithoutParticipantInput[] =
         [];
-      const result = await this.prisma.$transaction(async (tx) => {
+      const updateParticipant = async (tx: Prisma.TransactionClient) => {
         const dataToUpdate: Prisma.ParticipantUpdateInput = { ...updates };
         const changes: AuditChange[] = this.auditLog.fieldChanges(
           { email: participant.email },
@@ -567,37 +611,53 @@ export class ParticipantsService {
         }
 
         return this.mapToEntity(updatedParticipant);
-      });
+      };
 
-      if (fileKeysToDelete.length > 0) {
-        const bucket = this.configService.getOrThrow<string>("S3_BUCKET_FORMS");
-        for (const key of fileKeysToDelete) {
-          await this.storageService.delete(
-            bucket,
-            this.storageService.extractKey(bucket, key),
+      const runAfterCommit = async () => {
+        if (fileKeysToDelete.length > 0) {
+          const bucket =
+            this.configService.getOrThrow<string>("S3_BUCKET_FORMS");
+          for (const key of fileKeysToDelete) {
+            await this.storageService.delete(
+              bucket,
+              this.storageService.extractKey(bucket, key),
+            );
+          }
+        }
+
+        for (const attribute of savedAttributes) {
+          const emittedValue =
+            attribute.value == null ||
+            attribute.value === Prisma.JsonNull ||
+            attribute.value === Prisma.DbNull
+              ? null
+              : (attribute.value as Prisma.JsonValue);
+
+          this.eventEmitter.emit(
+            ATTRIBUTE_CHANGED_EVENT,
+            new AttributeChangedEvent(
+              attribute.attributeUuid,
+              participantUuid,
+              eventUuid,
+              emittedValue,
+            ),
           );
         }
+      };
+
+      if (options.tx !== undefined) {
+        const result = await updateParticipant(options.tx);
+        if (options.afterCommit === undefined) {
+          throw new Error(
+            "afterCommit is required when updating in a transaction",
+          );
+        }
+        options.afterCommit.push(runAfterCommit);
+        return result;
       }
 
-      for (const attribute of savedAttributes) {
-        const emittedValue =
-          attribute.value == null ||
-          attribute.value === Prisma.JsonNull ||
-          attribute.value === Prisma.DbNull
-            ? null
-            : (attribute.value as Prisma.JsonValue);
-
-        this.eventEmitter.emit(
-          ATTRIBUTE_CHANGED_EVENT,
-          new AttributeChangedEvent(
-            attribute.attributeUuid,
-            participantUuid,
-            eventUuid,
-            emittedValue,
-          ),
-        );
-      }
-
+      const result = await this.prisma.$transaction(updateParticipant);
+      await runAfterCommit();
       return result;
     } catch (error) {
       if (
@@ -647,6 +707,7 @@ export class ParticipantsService {
         {
           uuid: participant.uuid,
           email: participant.email,
+          companionOfUuid: participant.companionOfUuid,
           createdAt: participant.createdAt,
           updatedAt: participant.updatedAt,
           attributes: participant.attributes.map((attribute) => ({
@@ -729,6 +790,7 @@ export class ParticipantsService {
           {
             uuid: participant.uuid,
             email: participant.email,
+            companionOfUuid: participant.companionOfUuid,
             createdAt: participant.createdAt,
             updatedAt: participant.updatedAt,
             attributes: participant.attributes.map((attribute) => ({
@@ -830,6 +892,8 @@ export class ParticipantsService {
             include: { attribute: true },
           },
           consent: true,
+          companionOf: { select: { uuid: true, email: true } },
+          companions: { select: { uuid: true, email: true } },
         },
       }),
     ]);
@@ -857,6 +921,8 @@ export class ParticipantsService {
           include: { email: true },
         },
         consent: true,
+        companionOf: { select: { uuid: true, email: true } },
+        companions: { select: { uuid: true, email: true } },
       },
     });
 
@@ -872,6 +938,18 @@ export class ParticipantsService {
     participantUuid: string,
     attributes: string[],
   ) {
+    const attributesInclude = {
+      where: {
+        attribute: { showInList: true },
+        attributeUuid: {
+          in: attributes.length > 0 ? attributes : undefined,
+        },
+      },
+      include: {
+        attribute: {},
+      },
+    } satisfies Prisma.Participant$attributesArgs;
+
     const participant = await this.prisma.participant.findFirst({
       where: {
         uuid: participantUuid,
@@ -880,16 +958,11 @@ export class ParticipantsService {
         },
       },
       include: {
-        attributes: {
-          where: {
-            attribute: { showInList: true },
-            attributeUuid: {
-              in: attributes.length > 0 ? attributes : undefined,
-            },
-          },
-          include: {
-            attribute: {},
-          },
+        attributes: attributesInclude,
+        // The participant fills in later forms for their companions too
+        companions: {
+          include: { attributes: attributesInclude },
+          orderBy: { createdAt: "asc" },
         },
       },
     });
@@ -898,15 +971,27 @@ export class ParticipantsService {
       throw new NotFoundException("Participant not found");
     }
 
-    return {
-      ...participant,
-      attributes: await Promise.all(
-        participant.attributes.map(async (attribute) => ({
+    const resolveAttributes = async (
+      participantAttributes: typeof participant.attributes,
+    ) =>
+      Promise.all(
+        participantAttributes.map(async (attribute) => ({
           ...attribute,
           value: await this.resolveFileValue(
             attribute.attribute.type,
             attribute.value,
           ),
+        })),
+      );
+
+    const { companions, ...rest } = participant;
+    return {
+      ...rest,
+      attributes: await resolveAttributes(participant.attributes),
+      companions: await Promise.all(
+        companions.map(async (companion) => ({
+          ...companion,
+          attributes: await resolveAttributes(companion.attributes),
         })),
       ),
     };

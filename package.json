@@ -14,6 +14,7 @@
     "migrate:v2": "tsx scripts/migrate-v2/index.ts",
     "prepare": "husky || true",
     "seed:dev": "ts-node --transpile-only prisma/seed.ts",
+    "seed:demo-companions": "ts-node --transpile-only prisma/seed-companions-demo.ts",
     "start": "nest start",
     "start:debug": "nest start --debug --watch",
     "start:dev": "nest start --watch",

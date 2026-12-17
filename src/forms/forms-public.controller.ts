@@ -20,6 +20,7 @@ import { ConfigService } from "@nestjs/config";
 import { FileInterceptor } from "@nestjs/platform-express";
 import {
   ApiBadRequestResponse,
+  ApiConflictResponse,
   ApiConsumes,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -94,7 +95,11 @@ export class FormsPublicController {
   @ApiNotFoundResponse({ description: "Event or Form not found." })
   @ApiBadRequestResponse({
     description:
-      "Form is closed or invalid, or GDPR consent or terms acceptance is missing on the registration form.",
+      "Form is closed or invalid, GDPR consent or terms acceptance is missing on the registration form, companions are not allowed or exceed the limit, or there are not enough places left for everyone.",
+  })
+  @ApiConflictResponse({
+    description:
+      "An email (of the participant or of a companion) is already registered for the event. The body lists them in takenEmails.",
   })
   async submit(
     @Param("eventSlug") eventSlug: string,

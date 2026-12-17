@@ -68,6 +68,11 @@ describe("FormsService", () => {
       findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn(),
     },
+    participant: {
+      count: jest.fn().mockResolvedValue(0),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   };
 
@@ -515,6 +520,7 @@ describe("FormsService", () => {
         submissionData.email,
         [{ attributeUuid: "attr-select", value: "choice-1" }],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -575,6 +581,7 @@ describe("FormsService", () => {
         submissionData.email,
         [{ attributeUuid: "attr-multi", value: ["invalid"] }],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -647,6 +654,7 @@ describe("FormsService", () => {
           },
         ],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -725,6 +733,7 @@ describe("FormsService", () => {
           },
         ],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -806,6 +815,7 @@ describe("FormsService", () => {
           },
         ],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -861,6 +871,7 @@ describe("FormsService", () => {
         submissionData.email,
         [{ attributeUuid: "attr-1", value: "value-1" }],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -1048,6 +1059,8 @@ describe("FormsService", () => {
           {
             trustedFileValues: true,
             actor: expect.objectContaining({ type: "PARTICIPANT" }),
+            tx: expect.anything(),
+            afterCommit: expect.any(Array),
           },
         );
         expect(mockParticipantsService.register).not.toHaveBeenCalled();
@@ -1102,6 +1115,8 @@ describe("FormsService", () => {
         {
           trustedFileValues: true,
           actor: expect.objectContaining({ type: "PARTICIPANT" }),
+          tx: expect.anything(),
+          afterCommit: expect.any(Array),
         },
       );
     });
@@ -1156,6 +1171,7 @@ describe("FormsService", () => {
         submissionData.email,
         [{ attributeUuid: "attr-drawing", value: "drawing-key.png" }],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -1295,6 +1311,8 @@ describe("FormsService", () => {
         {
           trustedFileValues: true,
           actor: expect.objectContaining({ type: "PARTICIPANT" }),
+          tx: expect.anything(),
+          afterCommit: expect.any(Array),
         },
       );
     });

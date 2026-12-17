@@ -61,12 +61,26 @@ import { TicketsModule } from "./tickets/tickets.module";
         SMTP_PASS: Joi.string().required(),
         SMTP_FROM: Joi.string().required(),
         BBI_EMAIL: Joi.string().default("eventownik@pwr.edu.pl"),
-        S3_ENDPOINT: Joi.string().required(),
-        S3_ACCESS_KEY: Joi.string().required(),
-        S3_SECRET_KEY: Joi.string().required(),
-        S3_BUCKET_EVENTS: Joi.string().required(),
-        S3_BUCKET_FORMS: Joi.string().required(),
-        S3_REGION: Joi.string().required(),
+        STORAGE_DRIVER: Joi.string().valid("s3", "local").default("s3"),
+        LOCAL_STORAGE_DIR: Joi.string().default("./uploads"),
+        S3_ENDPOINT: Joi.string().when("STORAGE_DRIVER", {
+          is: "local",
+          otherwise: Joi.required(),
+        }),
+        S3_ACCESS_KEY: Joi.string().when("STORAGE_DRIVER", {
+          is: "local",
+          otherwise: Joi.required(),
+        }),
+        S3_SECRET_KEY: Joi.string().when("STORAGE_DRIVER", {
+          is: "local",
+          otherwise: Joi.required(),
+        }),
+        S3_BUCKET_EVENTS: Joi.string().default("events"),
+        S3_BUCKET_FORMS: Joi.string().default("forms"),
+        S3_REGION: Joi.string().when("STORAGE_DRIVER", {
+          is: "local",
+          otherwise: Joi.required(),
+        }),
         UPLOAD_MAX_FILE_SIZE: Joi.number().default(10_485_760),
         UPLOAD_ALLOWED_MIME: Joi.string().default(
           "application/pdf,image/jpeg,image/png,image/webp,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
