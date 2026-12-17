@@ -553,5 +553,113 @@ describe("FormsService companions (integration)", () => {
       ).rejects.toThrow(/own companions/);
       expect(await tableOf(data, second.uuid)).toBeNull();
     });
+
+    it("lets groups pick the same tables in a different order at once", async () => {
+      const data = await setup({ tableCapacity: 100 });
+      const secondTable = await prisma.block.create({
+        data: {
+          name: "Table 2",
+          attributeUuid: data.tableAttribute.uuid,
+          parentUuid: data.table.parentUuid,
+          capacity: 100,
+        },
+      });
+      const groups: Awaited<ReturnType<typeof registerGroup>>[] = [];
+      for (let index = 0; index < 6; index++) {
+        groups.push(
+          await registerGroup(data, `main${String(index)}@example.com`),
+        );
+      }
+
+      const results = await Promise.allSettled(
+        groups.map(async ({ registered, tableForm }, index) => {
+          const tables = [data.table.uuid, secondTable.uuid];
+          const [own, theirs] = index % 2 === 0 ? tables : tables.toReversed();
+          return service.formSubmit(
+            data.event.slug,
+            tableForm.uuid,
+            {
+              participantId: registered.uuid,
+              attributes: [
+                { attributeUuid: data.tableAttribute.uuid, value: [own] },
+              ],
+              companions: (registered.companions ?? []).map((companion) => ({
+                participantId: companion.uuid,
+                attributes: [
+                  { attributeUuid: data.tableAttribute.uuid, value: [theirs] },
+                ],
+              })),
+              "cf-turnstile-response": "token",
+            },
+            REQUEST,
+          );
+        }),
+      );
+
+      expect(results.map((result) => result.status)).toEqual(
+        groups.map(() => "fulfilled"),
+      );
+    });
+  });
+
+  it("registers everyone when many people submit at the same moment", async () => {
+    const data = await setup({ participantsLimit: 60 });
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 50 }, async (_, index) =>
+        service.formSubmit(
+          data.event.slug,
+          data.form.uuid,
+          submission(
+            person(data, `person${String(index)}@example.com`, "Person", true),
+            [],
+          ),
+          REQUEST,
+        ),
+      ),
+    );
+
+    expect(
+      results.filter((result) => result.status === "rejected"),
+    ).toHaveLength(0);
+    expect(await participantsOf(data.event.uuid)).toHaveLength(50);
+  });
+
+  it("does not exceed the participants limit under concurrent registrations", async () => {
+    const data = await setup({ participantsLimit: 5 });
+
+    await Promise.allSettled(
+      Array.from({ length: 12 }, async (_, index) =>
+        service.formSubmit(
+          data.event.slug,
+          data.form.uuid,
+          submission(person(data, `main${String(index)}@example.com`, "Main"), [
+            person(data, `companion${String(index)}@example.com`, "Companion"),
+          ]),
+          REQUEST,
+        ),
+      ),
+    );
+
+    expect(await participantsOf(data.event.uuid)).toHaveLength(4);
+  });
+
+  it("does not treat an underscore in an email as a wildcard", async () => {
+    const data = await setup();
+    await service.formSubmit(
+      data.event.slug,
+      data.form.uuid,
+      submission(person(data, "axb@example.com", "First"), []),
+      REQUEST,
+    );
+
+    await service.formSubmit(
+      data.event.slug,
+      data.form.uuid,
+      submission(person(data, "a_b@example.com", "Second"), []),
+      REQUEST,
+    );
+
+    expect(await participantsOf(data.event.uuid)).toHaveLength(2);
   });
 });

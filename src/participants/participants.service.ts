@@ -210,7 +210,12 @@ export class ParticipantsService {
     return strippedValue;
   }
 
+  /**
+   * Inside a transaction, pass its client. Using another connection there can exhaust the pool
+   * when many submissions run at once, and then they all time out.
+   */
   private async prepareAttributesForSave(
+    prisma: Prisma.TransactionClient,
     eventUuid: string,
     participantAttributes?: ParticipantAttributeDto[],
     options: {
@@ -229,7 +234,7 @@ export class ParticipantsService {
     const attributeUuids = participantAttributes.map(
       (attribute) => attribute.attributeUuid,
     );
-    const eventAttributes = await this.prisma.attribute.findMany({
+    const eventAttributes = await prisma.attribute.findMany({
       where: {
         uuid: { in: attributeUuids },
         eventUuid,
@@ -262,7 +267,7 @@ export class ParticipantsService {
         .map((attribute) => attribute.attributeUuid);
 
       if (fileAttributeUuids.length > 0) {
-        const existingValues = await this.prisma.participantAttribute.findMany({
+        const existingValues = await prisma.participantAttribute.findMany({
           where: {
             participantUuid: currentParticipantUuid,
             attributeUuid: { in: fileAttributeUuids },
@@ -297,7 +302,7 @@ export class ParticipantsService {
           : attribute.value;
 
       const valueToSave = await normalizeParticipantAttributeValue(
-        this.prisma,
+        prisma,
         {
           attributeUuid: attribute.attributeUuid,
           type: matchingAttribute.type,
@@ -353,6 +358,7 @@ export class ParticipantsService {
         }
 
         const attributesToCreate = await this.prepareAttributesForSave(
+          tx,
           eventUuid,
           participantAttributes,
           { trustedFileValues: options.trustedFileValues },
@@ -502,6 +508,7 @@ export class ParticipantsService {
 
         if (participantAttributes !== undefined) {
           const attributesToSave = await this.prepareAttributesForSave(
+            tx,
             eventUuid,
             participantAttributes,
             {
@@ -1029,9 +1036,11 @@ export class ParticipantsService {
     }
 
     // Validate value using common logic
-    const validatedAttributes = await this.prepareAttributesForSave(eventUuid, [
-      { attributeUuid, value: newValue },
-    ]);
+    const validatedAttributes = await this.prepareAttributesForSave(
+      this.prisma,
+      eventUuid,
+      [{ attributeUuid, value: newValue }],
+    );
 
     if (validatedAttributes.length === 0) {
       throw new BadRequestException("Invalid attribute or value");

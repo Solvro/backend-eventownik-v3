@@ -33,6 +33,12 @@ import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
 import { FormSubmitionDto } from "./dto/form-submition.dto";
 import { FormsService } from "./forms.service";
 
+/**
+ * Per IP. A registration can carry files of the participant and up to 20 companions,
+ * and each file is a separate request
+ */
+const MAX_UPLOADS_PER_MINUTE = 60;
+
 @ApiTags("Public")
 @ApiTags("FormsPublic")
 @ApiTags("Forms")
@@ -66,7 +72,7 @@ export class FormsPublicController {
   @ApiParam({ name: "eventSlug", description: "Event slug of the event" })
   @ApiParam({ name: "id", description: "UUID of the form" })
   @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Throttle({ default: { limit: MAX_UPLOADS_PER_MINUTE, ttl: 60_000 } })
   @UseInterceptors(FileInterceptor("file"))
   async uploadFile(
     @Param("eventSlug") eventSlug: string,

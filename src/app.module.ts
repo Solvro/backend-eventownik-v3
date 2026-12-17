@@ -75,8 +75,16 @@ import { TicketsModule } from "./tickets/tickets.module";
           is: "local",
           otherwise: Joi.required(),
         }),
-        S3_BUCKET_EVENTS: Joi.string().default("events"),
-        S3_BUCKET_FORMS: Joi.string().default("forms"),
+        S3_BUCKET_EVENTS: Joi.string()
+          .default("events")
+          .when("STORAGE_DRIVER", {
+            is: "local",
+            otherwise: Joi.required(),
+          }),
+        S3_BUCKET_FORMS: Joi.string().default("forms").when("STORAGE_DRIVER", {
+          is: "local",
+          otherwise: Joi.required(),
+        }),
         S3_REGION: Joi.string().when("STORAGE_DRIVER", {
           is: "local",
           otherwise: Joi.required(),

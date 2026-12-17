@@ -56,6 +56,12 @@ const IMAGE_MIME_PREFIX = "image/";
 
 const MAX_USER_AGENT_LENGTH = 512;
 
+/**
+ * Registrations of one event run one by one, so when many people register at the same moment
+ * (e.g. right after the form opens) the last ones wait longer than the Prisma defaults allow
+ */
+const SUBMISSION_TRANSACTION_OPTIONS = { maxWait: 15_000, timeout: 20_000 };
+
 const AUDITED_FORM_FIELDS = [
   "name",
   "description",
@@ -809,11 +815,7 @@ export class FormsService {
         foundAttribute.attribute.type === AttributeType.block &&
         !this.isMissingAttributeValue(attributeValue)
       ) {
-        const blockIds = Array.isArray(attributeValue)
-          ? attributeValue
-          : typeof attributeValue === "string"
-            ? attributeValue.split(";")
-            : [];
+        const blockIds = this.toBlockIds(attributeValue);
 
         let previousBlockIds: string[] = [];
         if (participantId !== undefined) {
@@ -907,6 +909,37 @@ export class FormsService {
     return submittedAttributes;
   }
 
+  private toBlockIds(value: unknown): unknown[] {
+    if (Array.isArray(value)) {
+      return value;
+    }
+    return typeof value === "string" ? value.split(";") : [];
+  }
+
+  /** UUIDs of every block picked in the submission, by the participant or their companions */
+  private getSubmittedBlockIds(
+    formDefinitions: Prisma.FormDefinitionGetPayload<{
+      include: { attribute: true };
+    }>[],
+    submissions: ParticipantAttributeDto[][],
+  ): string[] {
+    const blockAttributeUuids = new Set(
+      formDefinitions
+        .filter(
+          (definition) => definition.attribute?.type === AttributeType.block,
+        )
+        .map((definition) => definition.attributeUuid),
+    );
+    const blockIds = submissions
+      .flatMap((attributes) => attributes.flat())
+      .filter((attribute) => blockAttributeUuids.has(attribute.attributeUuid))
+      .flatMap((attribute) => this.toBlockIds(attribute.value))
+      .filter((blockId) => isString(blockId))
+      .map((blockId) => blockId.trim())
+      .filter((blockId) => isUUID(blockId));
+    return [...new Set(blockIds)];
+  }
+
   private toParticipantAttributes(
     submittedAttributes: Record<string, unknown>,
   ) {
@@ -954,8 +987,9 @@ export class FormsService {
 
       const isRegistrationForm = event.registerFormUuid === formUuid;
       if (isRegistrationForm) {
-        // Serializes registrations of the event, so concurrent submissions cannot exceed the limit
-        await prisma.$queryRaw`SELECT uuid FROM "Events" WHERE uuid = ${event.uuid}::uuid FOR UPDATE`;
+        // Serializes registrations of the event, so concurrent submissions cannot exceed the limit.
+        // NO KEY: other transactions can still insert rows that reference the event
+        await prisma.$queryRaw`SELECT uuid FROM "Events" WHERE uuid = ${event.uuid}::uuid FOR NO KEY UPDATE`;
       }
       const participantsCount = await prisma.participant.count({
         where: { eventUuid: event.uuid },
@@ -1062,7 +1096,7 @@ export class FormsService {
           );
         }
 
-        const takenParticipants = await prisma.participant.findMany({
+        const similarParticipants = await prisma.participant.findMany({
           where: {
             eventUuid: event.uuid,
             OR: emails.map((email) => ({
@@ -1071,10 +1105,14 @@ export class FormsService {
           },
           select: { email: true },
         });
-        if (takenParticipants.length > 0) {
-          const takenNormalized = new Set(
-            takenParticipants.map((taken) => taken.email.toLowerCase()),
-          );
+        // The case-insensitive filter is an ILIKE, where "_" in an email matches any character,
+        // so only the exact matches count
+        const takenNormalized = new Set(
+          similarParticipants
+            .map((participant) => participant.email.toLowerCase())
+            .filter((email) => normalizedEmails.includes(email)),
+        );
+        if (takenNormalized.size > 0) {
           throw new ConflictException({
             statusCode: HttpStatus.CONFLICT,
             error: "Conflict",
@@ -1101,6 +1139,14 @@ export class FormsService {
           );
         }
       }
+
+      await this.blocksService.lockBlocks(
+        this.getSubmittedBlockIds(form.formDefinitions, [
+          submissionData.attributes,
+          ...companions.map((companion) => companion.attributes),
+        ]),
+        prisma,
+      );
 
       const mainAttributes = await this.prepareSubmittedAttributes(prisma, {
         eventUuid: event.uuid,
@@ -1236,7 +1282,7 @@ export class FormsService {
       throw new InternalServerErrorException(
         `Unexpected error in form submission.`,
       );
-    });
+    }, SUBMISSION_TRANSACTION_OPTIONS);
 
     const { participant, companions, isRegistration } = result;
 

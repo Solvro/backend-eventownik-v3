@@ -88,6 +88,7 @@ describe("FormsService", () => {
   };
   const mockBlocksService = {
     canSignInToBlock: jest.fn(),
+    lockBlocks: jest.fn(),
   };
 
   const mockStorageService = {
