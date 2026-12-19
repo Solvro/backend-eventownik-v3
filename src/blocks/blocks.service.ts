@@ -355,6 +355,18 @@ export class BlocksService {
     });
   }
 
+  /**
+   * Locks the blocks until the end of the transaction. When several blocks are picked in one
+   * transaction, lock them all here first: the constant order prevents deadlocks between
+   * transactions that pick the same blocks in a different order.
+   */
+  async lockBlocks(blockIds: string[], tx: Prisma.TransactionClient) {
+    if (blockIds.length === 0) {
+      return;
+    }
+    await tx.$queryRaw`SELECT uuid FROM "Blocks" WHERE uuid IN (${Prisma.join(blockIds)}) ORDER BY uuid FOR UPDATE`;
+  }
+
   async canSignInToBlock(
     eventId: string,
     attributeId: string,

@@ -763,9 +763,26 @@ describe("ParticipantsService", () => {
             attribute: { name: "Name", type: "text" },
           },
         ],
+        companions: [
+          {
+            uuid: "companion-123",
+            email: "companion@example.com",
+            attributes: [
+              {
+                attributeUuid: "attr-file",
+                value: "photo.png",
+                attribute: { name: "Resume", type: "file" },
+              },
+            ],
+          },
+        ],
       });
 
       const result = await service.findOnePublic("event-123", "part-123", []);
+
+      expect(result.companions[0].attributes[0].value).toBe(
+        "https://cdn.example.com/test-bucket/photo.png?signed=1",
+      );
 
       expect(result.attributes[0].value).toBe(
         "https://cdn.example.com/test-bucket/resume.pdf?signed=1",

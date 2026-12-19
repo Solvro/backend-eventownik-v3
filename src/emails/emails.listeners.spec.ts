@@ -13,10 +13,14 @@ describe("EmailsListeners", () => {
   let listeners: EmailsListeners;
   let findManyMock: jest.Mock;
   let sendEmailMock: jest.Mock;
+  let findParticipantMock: jest.Mock;
 
   beforeEach(async () => {
     findManyMock = jest.fn();
     sendEmailMock = jest.fn();
+    findParticipantMock = jest
+      .fn()
+      .mockResolvedValue({ companionOfUuid: null });
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -32,6 +36,9 @@ describe("EmailsListeners", () => {
           useValue: {
             emailTemplate: {
               findMany: findManyMock,
+            },
+            participant: {
+              findUnique: findParticipantMock,
             },
           },
         },
@@ -114,6 +121,38 @@ describe("EmailsListeners", () => {
       await listeners.handleFormFilledEvent(event);
 
       expect(sendEmailMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("companions", () => {
+    const companionUuid = "6f1c1d1e-2b3a-4c5d-8e9f-0a1b2c3d4e5f";
+
+    it("does not send automatic emails to a companion", async () => {
+      findParticipantMock.mockResolvedValue({
+        companionOfUuid: "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+      });
+      findManyMock.mockResolvedValue([{ uuid: "template-uuid" }]);
+
+      await listeners.handleParticipantRegisteredEvent(
+        new ParticipantRegisteredEvent(companionUuid, "event-uuid"),
+      );
+      await listeners.handleFormFilledEvent(
+        new FormFilledEvent("form-uuid", companionUuid, "event-uuid"),
+      );
+
+      expect(sendEmailMock).not.toHaveBeenCalled();
+    });
+
+    it("sends automatic emails to a participant who registered on their own", async () => {
+      findManyMock.mockResolvedValue([{ uuid: "template-uuid" }]);
+
+      await listeners.handleParticipantRegisteredEvent(
+        new ParticipantRegisteredEvent(companionUuid, "event-uuid"),
+      );
+
+      expect(sendEmailMock).toHaveBeenCalledWith("template-uuid", [
+        companionUuid,
+      ]);
     });
   });
 });
