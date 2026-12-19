@@ -1096,31 +1096,20 @@ export class FormsService {
           );
         }
 
-        const similarParticipants = await prisma.participant.findMany({
-          where: {
-            eventUuid: event.uuid,
-            OR: emails.map((email) => ({
-              email: { equals: email, mode: "insensitive" as const },
-            })),
-          },
+        const takenParticipants = await prisma.participant.findMany({
+          where: { eventUuid: event.uuid, email: { in: emails } },
           select: { email: true },
         });
-        // The case-insensitive filter is an ILIKE, where "_" in an email matches any character,
-        // so only the exact matches count
-        const takenNormalized = new Set(
-          similarParticipants
-            .map((participant) => participant.email.toLowerCase())
-            .filter((email) => normalizedEmails.includes(email)),
-        );
-        if (takenNormalized.size > 0) {
+        if (takenParticipants.length > 0) {
+          const takenEmails = new Set(
+            takenParticipants.map((participant) => participant.email),
+          );
           throw new ConflictException({
             statusCode: HttpStatus.CONFLICT,
             error: "Conflict",
             message:
               "Participant with this email already exists in this event.",
-            takenEmails: emails.filter((email) =>
-              takenNormalized.has(email.trim().toLowerCase()),
-            ),
+            takenEmails: emails.filter((email) => takenEmails.has(email)),
           });
         }
 
