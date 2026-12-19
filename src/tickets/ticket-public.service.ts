@@ -1,5 +1,5 @@
+import { buildEventPhotoUrl } from "src/events/utils/event-photo-url";
 import { PrismaService } from "src/prisma/prisma.service";
-import { StorageService } from "src/storage/storage.service";
 
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -8,14 +8,13 @@ import { TicketPublic } from "./entities/ticket-public.entity";
 
 @Injectable()
 export class TicketPublicService {
-  private readonly bucket: string;
+  private readonly apiPublicUrl: string;
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly storageService: StorageService,
     configService: ConfigService,
   ) {
-    this.bucket = configService.getOrThrow<string>("S3_BUCKET_EVENTS");
+    this.apiPublicUrl = configService.getOrThrow<string>("API_PUBLIC_URL");
   }
 
   async findByToken(eventSlug: string, token: string): Promise<TicketPublic> {
@@ -25,6 +24,7 @@ export class TicketPublicService {
         ticketToken: true,
         event: {
           select: {
+            uuid: true,
             slug: true,
             name: true,
             startDate: true,
@@ -58,7 +58,7 @@ export class TicketPublicService {
         photoUrl:
           event.photoKey === null
             ? null
-            : this.storageService.getUrl(this.bucket, event.photoKey),
+            : buildEventPhotoUrl(this.apiPublicUrl, event.uuid, event.photoKey),
       },
     };
   }

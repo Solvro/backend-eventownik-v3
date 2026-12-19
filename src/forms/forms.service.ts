@@ -1,4 +1,10 @@
 import { isString, isUUID } from "class-validator";
+import {
+  AuditAction,
+  AuditEntityType,
+} from "src/audit-log/audit-log.constants";
+import { AuditLogService } from "src/audit-log/audit-log.service";
+import type { AuditActor, AuditChange } from "src/audit-log/audit-log.types";
 import { BlocksService } from "src/blocks/blocks.service";
 import { PageMetaDto } from "src/common/dto/page-meta.dto";
 import { PageDto } from "src/common/dto/page.dto";
@@ -8,6 +14,9 @@ import { parseSortInput } from "src/common/utils/prisma.utility";
 import {
   Attribute,
   AttributeType,
+  EventLinkType,
+  Form,
+  LogTrigger,
   OpenCondition,
   Prisma,
 } from "src/generated/prisma/client";
@@ -30,8 +39,34 @@ import { DuplicateFormDto } from "./dto/duplicate-form.dto";
 import { FormListingDto } from "./dto/form-listing.dto";
 import { FormSubmitionDto } from "./dto/form-submition.dto";
 import { UpdateFormDto } from "./dto/update-form.dto";
+import { isFormCurrentlyOpen } from "./utils/is-form-currently-open";
 
 const IMAGE_MIME_PREFIX = "image/";
+
+const MAX_USER_AGENT_LENGTH = 512;
+
+const AUDITED_FORM_FIELDS = [
+  "name",
+  "description",
+  "isEditable",
+  "isOpen",
+  "openCondition",
+  "openDate",
+  "closeDate",
+  "closeOnParticipantsLimit",
+  "order",
+  "isFirstForm",
+] as const;
+
+interface FormAuditSnapshot {
+  form: Form;
+  isFirstForm: boolean;
+  definitions: {
+    attributeUuid: string | null;
+    isRequired?: boolean;
+    order?: number | null;
+  }[];
+}
 
 @Injectable()
 export class FormsService {
@@ -43,9 +78,77 @@ export class FormsService {
     private readonly blocksService: BlocksService,
     private readonly storageService: StorageService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly auditLog: AuditLogService,
     configService: ConfigService,
   ) {
     this.bucket = configService.getOrThrow<string>("S3_BUCKET_FORMS");
+  }
+
+  private async recordFormAudit(
+    tx: Prisma.TransactionClient,
+    eventUuid: string,
+    actor: AuditActor,
+    change: {
+      action:
+        | typeof AuditAction.FormCreated
+        | typeof AuditAction.FormUpdated
+        | typeof AuditAction.FormDeleted;
+      before: FormAuditSnapshot | null;
+      after: FormAuditSnapshot | null;
+    },
+  ) {
+    const { before, after } = change;
+    const attributeUuids = [
+      ...(before?.definitions ?? []),
+      ...(after?.definitions ?? []),
+    ].flatMap((definition) =>
+      definition.attributeUuid === null ? [] : [definition.attributeUuid],
+    );
+    const attributes = await tx.attribute.findMany({
+      where: { uuid: { in: attributeUuids } },
+      select: { uuid: true, name: true },
+    });
+    const names = new Map(
+      attributes.map((attribute) => [attribute.uuid, attribute.name]),
+    );
+    const toItems = (snapshot: FormAuditSnapshot | null) =>
+      (snapshot?.definitions ?? []).map((definition) => ({
+        attributeUuid: definition.attributeUuid,
+        name: names.get(definition.attributeUuid ?? "") ?? "",
+        order: definition.order ?? null,
+        isRequired: definition.isRequired ?? true,
+      }));
+    const toRecord = (snapshot: FormAuditSnapshot | null) =>
+      snapshot === null
+        ? null
+        : { ...snapshot.form, isFirstForm: snapshot.isFirstForm };
+
+    const changes: AuditChange[] = [
+      ...this.auditLog.fieldChanges(
+        toRecord(before),
+        toRecord(after),
+        AUDITED_FORM_FIELDS,
+      ),
+      ...this.auditLog.listChange(
+        "attributes",
+        toItems(before),
+        toItems(after),
+      ),
+    ];
+    if (changes.length === 0) {
+      return;
+    }
+
+    const form = (after ?? before)?.form;
+    await this.auditLog.record(tx, {
+      eventUuid,
+      action: change.action,
+      actor,
+      entityType: AuditEntityType.Form,
+      entityUuid: form?.uuid,
+      entityLabel: form?.name,
+      changes,
+    });
   }
 
   private async uploadFiles(
@@ -163,7 +266,11 @@ export class FormsService {
     );
   }
 
-  async create(eventUuid: string, createFormDto: CreateFormDto) {
+  async create(
+    eventUuid: string,
+    createFormDto: CreateFormDto,
+    actor: AuditActor,
+  ) {
     if (
       createFormDto.openDate != null &&
       createFormDto.closeDate != null &&
@@ -200,6 +307,7 @@ export class FormsService {
           eventUuid: event.uuid,
           openCondition: createFormDto.openCondition,
           isOpen: createFormDto.isOpen,
+          closeOnParticipantsLimit: createFormDto.closeOnParticipantsLimit,
           order: createFormDto.order,
         },
       });
@@ -237,6 +345,16 @@ export class FormsService {
 
       await prisma.formDefinition.createMany({
         data: formAttributesData,
+      });
+
+      await this.recordFormAudit(prisma, eventUuid, actor, {
+        action: AuditAction.FormCreated,
+        before: null,
+        after: {
+          form,
+          isFirstForm: createFormDto.isFirstForm ?? false,
+          definitions: formAttributesData,
+        },
       });
 
       return form;
@@ -299,6 +417,7 @@ export class FormsService {
     formUuid: string,
     eventUuid: string,
     duplicateFormDto: DuplicateFormDto,
+    actor: AuditActor,
   ) {
     return await this.prisma.$transaction(async (prisma) => {
       const sourceForm = await prisma.form.findFirst({
@@ -321,6 +440,7 @@ export class FormsService {
           eventUuid: sourceForm.eventUuid,
           openCondition: sourceForm.openCondition,
           isOpen: sourceForm.isOpen,
+          closeOnParticipantsLimit: sourceForm.closeOnParticipantsLimit,
           order: sourceForm.order,
         },
       });
@@ -335,6 +455,16 @@ export class FormsService {
           })),
         });
       }
+
+      await this.recordFormAudit(prisma, eventUuid, actor, {
+        action: AuditAction.FormCreated,
+        before: null,
+        after: {
+          form: newForm,
+          isFirstForm: false,
+          definitions: sourceForm.formDefinitions,
+        },
+      });
 
       return prisma.form.findUnique({
         where: { uuid: newForm.uuid },
@@ -363,10 +493,46 @@ export class FormsService {
     return form;
   }
 
+  async findOnePublic(formUuid: string, eventSlug: string) {
+    const { event, ...form } = await this.findOneWithEvent(formUuid, eventSlug);
+    return {
+      ...form,
+      isCurrentlyOpen: isFormCurrentlyOpen(form, {
+        registerFormUuid: event?.registerFormUuid ?? null,
+        participantsLimit: event?.participantsLimit ?? null,
+        participantsCount: event?._count.participants ?? 0,
+      }),
+    };
+  }
+
+  private async findOneWithEvent(formUuid: string, eventSlug: string) {
+    const form = await this.prisma.form.findUnique({
+      where: { uuid: formUuid, event: { slug: eventSlug } },
+      include: {
+        formDefinitions: {
+          include: { attribute: true },
+        },
+        event: {
+          select: {
+            registerFormUuid: true,
+            participantsLimit: true,
+            _count: { select: { participants: true } },
+          },
+        },
+      },
+    });
+
+    if (form == null) {
+      throw new NotFoundException(`Form with id: ${formUuid} not found`);
+    }
+    return form;
+  }
+
   async update(
     formUuid: string,
     eventUuid: string,
     updateFormDto: UpdateFormDto,
+    actor: AuditActor,
   ) {
     if (
       updateFormDto.openDate != null &&
@@ -397,6 +563,7 @@ export class FormsService {
 
       const existingForm = await prisma.form.findFirst({
         where: { uuid: formUuid, eventUuid: event.uuid },
+        include: { formDefinitions: true },
       });
       if (existingForm == null) {
         throw new NotFoundException(
@@ -457,7 +624,7 @@ export class FormsService {
           })),
         });
       }
-      return await prisma.form.update({
+      const updatedForm = await prisma.form.update({
         where: { uuid: formUuid },
         data: {
           name: updateFormDto.name,
@@ -467,6 +634,7 @@ export class FormsService {
           description: updateFormDto.description,
           openCondition: updateFormDto.openCondition,
           isOpen: updateFormDto.isOpen,
+          closeOnParticipantsLimit: updateFormDto.closeOnParticipantsLimit,
           order: updateFormDto.order,
         },
         include: {
@@ -475,10 +643,27 @@ export class FormsService {
           },
         },
       });
+
+      const wasFirstForm = event.registerFormUuid === formUuid;
+      await this.recordFormAudit(prisma, eventUuid, actor, {
+        action: AuditAction.FormUpdated,
+        before: {
+          form: existingForm,
+          isFirstForm: wasFirstForm,
+          definitions: existingForm.formDefinitions,
+        },
+        after: {
+          form: updatedForm,
+          isFirstForm: updateFormDto.isFirstForm ?? wasFirstForm,
+          definitions: updatedForm.formDefinitions,
+        },
+      });
+
+      return updatedForm;
     });
   }
 
-  async remove(formUuid: string, eventUuid: string) {
+  async remove(formUuid: string, eventUuid: string, actor: AuditActor) {
     return await this.prisma.$transaction(async (prisma) => {
       const event = await prisma.event.findUnique({
         where: { uuid: eventUuid },
@@ -486,6 +671,11 @@ export class FormsService {
       if (event == null) {
         throw new NotFoundException(`Event with id: ${eventUuid} not found`);
       }
+
+      const existingForm = await prisma.form.findFirst({
+        where: { uuid: formUuid, eventUuid },
+        include: { formDefinitions: true },
+      });
 
       if (event.registerFormUuid === formUuid) {
         await prisma.event.update({
@@ -501,41 +691,39 @@ export class FormsService {
           `Form with id: ${formUuid} not found or does not belong to event ${eventUuid}`,
         );
       }
+
+      if (existingForm !== null) {
+        await this.recordFormAudit(prisma, eventUuid, actor, {
+          action: AuditAction.FormDeleted,
+          before: {
+            form: existingForm,
+            isFirstForm: event.registerFormUuid === formUuid,
+            definitions: existingForm.formDefinitions,
+          },
+          after: null,
+        });
+      }
       return deletedForms;
     });
-  }
-
-  async isOpen(formUuid: string, eventSlug: string) {
-    const form = await this.findOneBySlug(formUuid, eventSlug);
-    switch (form.openCondition) {
-      case OpenCondition.MANUAL: {
-        return form.isOpen;
-      }
-      case OpenCondition.ON_DATE: {
-        const now = new Date();
-        if (form.closeDate == null) {
-          throw new InternalServerErrorException(
-            "Form with ON_DATE open condition must have a close date",
-          );
-        }
-        return (
-          (form.openDate == null ? true : form.openDate <= now) &&
-          form.closeDate >= now
-        );
-      }
-    }
   }
 
   async formSubmit(
     eventSlug: string,
     formUuid: string,
     submissionData: FormSubmitionDto,
+    requestMetadata: { ip?: string; userAgent?: string } = {},
   ) {
     let eventUuid = "";
     const participant = await this.prisma.$transaction(async (prisma) => {
       const event = await prisma.event.findUnique({
         where: { slug: eventSlug },
-        include: { participants: true },
+        include: {
+          participants: true,
+          links: {
+            where: { type: EventLinkType.policy },
+            select: { uuid: true },
+          },
+        },
       });
       if (event == null) {
         throw new NotFoundException(`Event with slug: ${eventSlug} not found`);
@@ -552,7 +740,11 @@ export class FormsService {
       if (form == null) {
         throw new NotFoundException(`Form with id: ${formUuid} not found`);
       }
-      const isFormOpen = await this.isOpen(formUuid, eventSlug);
+      const isFormOpen = isFormCurrentlyOpen(form, {
+        registerFormUuid: event.registerFormUuid,
+        participantsLimit: event.participantsLimit,
+        participantsCount: event.participants.length,
+      });
       if (!isFormOpen) {
         throw new BadRequestException(`Form with id: ${formUuid} is closed`);
       }
@@ -570,6 +762,28 @@ export class FormsService {
       ) {
         throw new BadRequestException(
           `Participant UUID is required for non-registration forms`,
+        );
+      }
+
+      const isRegistrationForm = event.registerFormUuid === formUuid;
+      const hasTerms = event.links.length > 0;
+      if (isRegistrationForm && submissionData.gdprConsent !== true) {
+        throw new BadRequestException(
+          `GDPR consent is required for the registration form`,
+        );
+      }
+      if (
+        isRegistrationForm &&
+        hasTerms &&
+        submissionData.termsAccepted !== true
+      ) {
+        throw new BadRequestException(
+          `Terms must be accepted on the registration form`,
+        );
+      }
+      if (isRegistrationForm && requestMetadata.ip === undefined) {
+        throw new InternalServerErrorException(
+          `Could not resolve the client IP address`,
         );
       }
 
@@ -756,20 +970,18 @@ export class FormsService {
           event.uuid,
           submissionData.participantId,
           participantDtoAttributes,
-          { trustedFileValues: true },
+          {
+            trustedFileValues: true,
+            actor: {
+              type: LogTrigger.PARTICIPANT,
+              uuid: submissionData.participantId,
+            },
+          },
         );
       } else if (
         event.registerFormUuid === formUuid &&
         submissionData.email !== undefined
       ) {
-        if (
-          event.participantsLimit !== null &&
-          event.participantsLimit <= event.participants.length
-        ) {
-          throw new BadRequestException(
-            `Event with a slug: ${eventSlug} has reached the participants limit`,
-          );
-        }
         return await this.participantService.register(
           event.uuid,
           submissionData.email,
@@ -777,7 +989,17 @@ export class FormsService {
             attributeUuid,
             value,
           })),
-          { trustedFileValues: true },
+          {
+            trustedFileValues: true,
+            consent: {
+              givenAt: new Date(),
+              termsAccepted: hasTerms,
+              ip: requestMetadata.ip ?? "",
+              userAgent:
+                requestMetadata.userAgent?.slice(0, MAX_USER_AGENT_LENGTH) ??
+                null,
+            },
+          },
         );
       }
 

@@ -1,5 +1,11 @@
+import { AuditLogService } from "src/audit-log/audit-log.service";
+import type { AuditActor } from "src/audit-log/audit-log.types";
+import {
+  LogTrigger,
+  OrganizerType,
+  PermissionType,
+} from "src/generated/prisma/client";
 import type { Admin, Event } from "src/generated/prisma/client";
-import { OrganizerType, PermissionType } from "src/generated/prisma/client";
 import { PrismaService } from "src/prisma/prisma.service";
 import { StorageService } from "src/storage/storage.service";
 
@@ -13,6 +19,15 @@ import { EventListingDto } from "./dto/event-listing.dto";
 import { EventUpdateDto } from "./dto/event-update.dto";
 import { EventsService } from "./events.service";
 
+const ACTOR: AuditActor = {
+  type: LogTrigger.ADMIN,
+  uuid: "00000000-0000-4000-8000-0000000000aa",
+  name: "Test Admin",
+};
+
+const photoUrl = (eventUuid: string, key: string) =>
+  `https://api.test/api/v3/public/events/${eventUuid}/photo/${key}`;
+
 describe("EventsService (integration)", () => {
   let service: EventsService;
   let prisma: PrismaService;
@@ -22,21 +37,26 @@ describe("EventsService (integration)", () => {
   const uploadedPhotoKeys: string[] = [];
 
   const mockStorageService = {
-    getUrl: jest.fn(
-      (bucket: string, key: string) => `https://cdn.test/${bucket}/${key}`,
+    getSignedUrl: jest.fn(
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async (bucket: string, key: string) =>
+        `https://s3.test/${bucket}/${key}?signed=1`,
     ),
     upload: jest.fn(),
     delete: jest.fn(),
   };
 
   const mockConfigService = {
-    getOrThrow: jest.fn(() => "events"),
+    getOrThrow: jest.fn((key: string) =>
+      key === "API_PUBLIC_URL" ? "https://api.test" : "events",
+    ),
   };
 
   beforeAll(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         EventsService,
+        AuditLogService,
         PrismaService,
         {
           provide: StorageService,
@@ -159,6 +179,7 @@ describe("EventsService (integration)", () => {
         undefined,
         admin.uuid,
         OrganizerType.superadmin,
+        ACTOR,
       );
 
       expect(event.name).toBe("Verified Event");
@@ -190,6 +211,7 @@ describe("EventsService (integration)", () => {
         undefined,
         admin.uuid,
         OrganizerType.organizer,
+        ACTOR,
       );
 
       expect(event.isVerified).toBe(false);
@@ -220,12 +242,11 @@ describe("EventsService (integration)", () => {
         photo,
         admin.uuid,
         OrganizerType.organizer,
+        ACTOR,
       );
 
       expect(mockStorageService.upload).toHaveBeenCalledWith("events", photo);
-      expect(event.photoUrl).toBe(
-        "https://cdn.test/events/uploaded-key-123.jpg",
-      );
+      expect(event.photoUrl).toBe(photoUrl(event.uuid, "uploaded-key-123.jpg"));
 
       const databaseEvent = await prisma.event.findUnique({
         where: { uuid: event.uuid },
@@ -253,11 +274,17 @@ describe("EventsService (integration)", () => {
         endDate: new Date("2025-07-02"),
       });
 
-      await service.create(dto, undefined, admin.uuid, OrganizerType.organizer);
+      await service.create(
+        dto,
+        undefined,
+        admin.uuid,
+        OrganizerType.organizer,
+        ACTOR,
+      );
 
       mockStorageService.upload.mockResolvedValue("key-to-delete.jpg");
       await expect(
-        service.create(dto, photo, admin.uuid, OrganizerType.organizer),
+        service.create(dto, photo, admin.uuid, OrganizerType.organizer, ACTOR),
       ).rejects.toThrow(ConflictException);
 
       expect(mockStorageService.delete).toHaveBeenCalledWith(
@@ -287,6 +314,7 @@ describe("EventsService (integration)", () => {
         undefined,
         admin.uuid,
         OrganizerType.organizer,
+        ACTOR,
       );
 
       const perm = await prisma.eventPermission.findUnique({
@@ -319,6 +347,7 @@ describe("EventsService (integration)", () => {
         dto,
         undefined,
         OrganizerType.organizer,
+        ACTOR,
       );
 
       expect(result.name).toBe("Updated Name");
@@ -350,6 +379,7 @@ describe("EventsService (integration)", () => {
         dto,
         newPhoto,
         OrganizerType.organizer,
+        ACTOR,
       );
 
       expect(mockStorageService.upload).toHaveBeenCalledWith(
@@ -360,7 +390,7 @@ describe("EventsService (integration)", () => {
         "events",
         "old-photo.jpg",
       );
-      expect(result.photoUrl).toBe("https://cdn.test/events/new-photo.jpg");
+      expect(result.photoUrl).toBe(photoUrl(event.uuid, "new-photo.jpg"));
 
       uploadedPhotoKeys.push("new-photo.jpg");
     });
@@ -377,6 +407,7 @@ describe("EventsService (integration)", () => {
         dto,
         undefined,
         OrganizerType.organizer,
+        ACTOR,
       );
 
       expect(mockStorageService.delete).toHaveBeenCalledWith(
@@ -407,6 +438,7 @@ describe("EventsService (integration)", () => {
         dto,
         undefined,
         OrganizerType.organizer,
+        ACTOR,
       );
 
       expect(result.isVerified).toBe(false);
@@ -435,6 +467,7 @@ describe("EventsService (integration)", () => {
         dto,
         undefined,
         OrganizerType.superadmin,
+        ACTOR,
       );
 
       expect(result.isVerified).toBe(true);
@@ -450,6 +483,7 @@ describe("EventsService (integration)", () => {
           dto,
           undefined,
           OrganizerType.organizer,
+          ACTOR,
         ),
       ).rejects.toThrow(NotFoundException);
     });
@@ -513,7 +547,7 @@ describe("EventsService (integration)", () => {
 
       const result = await service.findOne(event.uuid);
 
-      expect(result.photoUrl).toBe("https://cdn.test/events/my-photo.jpg");
+      expect(result.photoUrl).toBe(photoUrl(event.uuid, "my-photo.jpg"));
       expect(result).not.toHaveProperty("photoKey");
     });
 
@@ -595,7 +629,7 @@ describe("EventsService (integration)", () => {
       const photo1Event = result.data.find(
         (event) => event.uuid === event1.uuid,
       );
-      expect(photo1Event?.photoUrl).toBe("https://cdn.test/events/photo1.jpg");
+      expect(photo1Event?.photoUrl).toBe(photoUrl(event1.uuid, "photo1.jpg"));
 
       const photo2Event = result.data.find(
         (event) => event.uuid === event2.uuid,
@@ -643,7 +677,7 @@ describe("EventsService (integration)", () => {
       if (found == null) {
         return;
       }
-      expect(found.photoUrl).toBe("https://cdn.test/events/public-photo.jpg");
+      expect(found.photoUrl).toBe(photoUrl(event.uuid, "public-photo.jpg"));
     });
   });
 
@@ -722,7 +756,7 @@ describe("EventsService (integration)", () => {
 
     it("resolves photoKey to url", async () => {
       const admin = await createAdmin();
-      const _event = await createEvent(admin.uuid, {
+      const event = await createEvent(admin.uuid, {
         slug: "photo-public-slug",
         isPublic: true,
         photoKey: "public-event-photo.jpg",
@@ -731,8 +765,122 @@ describe("EventsService (integration)", () => {
       const result = await service.findOnePublic("photo-public-slug");
 
       expect(result.photoUrl).toBe(
-        "https://cdn.test/events/public-event-photo.jpg",
+        photoUrl(event.uuid, "public-event-photo.jpg"),
       );
+    });
+  });
+  describe("audit log", () => {
+    it("records creation and only changed settings and links on update", async () => {
+      const admin = await createAdmin({ type: OrganizerType.organizer });
+      const dto = Object.assign(new EventCreateDto(), {
+        name: "Audited Event",
+        slug: `audited-${String(Date.now())}`,
+        startDate: new Date("2025-07-01"),
+        endDate: new Date("2025-07-02"),
+        links: [{ type: "general", url: "https://example.com/a" }],
+      });
+      const event = await service.create(
+        dto,
+        undefined,
+        admin.uuid,
+        OrganizerType.organizer,
+        ACTOR,
+      );
+      createdEventUuids.push(event.uuid);
+
+      await service.update(
+        event.uuid,
+        Object.assign(new EventUpdateDto(), {
+          name: "Renamed Event",
+          links: [{ type: "general", url: "https://example.com/b" }],
+        }),
+        undefined,
+        OrganizerType.organizer,
+        ACTOR,
+      );
+      await service.update(
+        event.uuid,
+        Object.assign(new EventUpdateDto(), { name: "Renamed Event" }),
+        undefined,
+        OrganizerType.organizer,
+        ACTOR,
+      );
+
+      const entries = await prisma.auditLog.findMany({
+        where: { eventUuid: event.uuid },
+        orderBy: { createdAt: "asc" },
+      });
+
+      expect(entries.map((entry) => entry.action)).toEqual([
+        "event.created",
+        "event.updated",
+      ]);
+      expect(entries[0]).toMatchObject({
+        actorUuid: ACTOR.uuid,
+        entityLabel: "Audited Event",
+      });
+      expect(entries[1].changes).toEqual(
+        expect.arrayContaining([
+          {
+            kind: "value",
+            field: "name",
+            from: "Audited Event",
+            to: "Renamed Event",
+          },
+          {
+            kind: "list",
+            field: "links",
+            added: [
+              { type: "general", url: "https://example.com/b", label: null },
+            ],
+            removed: [
+              { type: "general", url: "https://example.com/a", label: null },
+            ],
+          },
+        ]),
+      );
+    });
+  });
+
+  describe("getPhotoDownloadUrl", () => {
+    it("returns a signed url for the current photo key", async () => {
+      const admin = await createAdmin();
+      const event = await createEvent(admin.uuid, { photoKey: "current.jpg" });
+
+      const url = await service.getPhotoDownloadUrl(event.uuid, "current.jpg");
+
+      expect(mockStorageService.getSignedUrl).toHaveBeenCalledWith(
+        "events",
+        "current.jpg",
+      );
+      expect(url).toBe("https://s3.test/events/current.jpg?signed=1");
+    });
+
+    it("rejects a key that is no longer the current photo", async () => {
+      const admin = await createAdmin();
+      const event = await createEvent(admin.uuid, { photoKey: "current.jpg" });
+
+      await expect(
+        service.getPhotoDownloadUrl(event.uuid, "replaced.jpg"),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it("rejects an event without a photo", async () => {
+      const admin = await createAdmin();
+      const event = await createEvent(admin.uuid);
+
+      await expect(
+        service.getPhotoDownloadUrl(event.uuid, "any.jpg"),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it("rejects an unknown event", async () => {
+      await expect(
+        service.getPhotoDownloadUrl(
+          "00000000-0000-4000-8000-000000000000",
+          "any.jpg",
+        ),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 });

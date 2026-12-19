@@ -25,7 +25,6 @@ docker compose up -d
 | `postgres-test` | 5433 | Test database. Tests write real rows, keep it separate from dev. |
 | `redis`         | 6379 | BullMQ queues                                                    |
 | `garage`        | 9000 | S3 storage (Garage, S3 API)                                      |
-| `garage-public` | 9002 | Anonymous read access to the `events` and `forms` buckets        |
 
 Garage needs a one-time setup (layout, access key, buckets). Run it once after the first start:
 
@@ -43,6 +42,8 @@ cp .env.test.example .env.test
 ```
 
 The defaults match the compose services. `.env.test` must point at `postgres-test` (port 5433).
+
+`TRUST_PROXY` can stay empty locally. Behind a reverse proxy or load balancer set it (a hop count like `1`, or a list of proxy IPs/CIDRs), otherwise the client IP stored as GDPR consent evidence is the proxy's address.
 
 ## 4. Prisma
 

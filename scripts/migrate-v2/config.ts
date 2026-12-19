@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 
 export interface S3Config {
   endpoint: string;
+  region: string;
   accessKey: string;
   secretKey: string;
   buckets: { events: string; forms: string };
@@ -56,6 +57,7 @@ export function loadConfig(argv: string[]): Config {
         ? undefined
         : {
             endpoint: requireEnvironment("S3_ENDPOINT"),
+            region: requireEnvironment("S3_REGION"),
             accessKey: requireEnvironment("S3_ACCESS_KEY"),
             secretKey: requireEnvironment("S3_SECRET_KEY"),
             buckets: {

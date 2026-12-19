@@ -3,9 +3,12 @@ import {
   IsBoolean,
   IsDate,
   IsEmail,
-  IsNumber,
+  IsInt,
   IsOptional,
   IsString,
+  Max,
+  MaxLength,
+  Min,
   MinLength,
   ValidateNested,
 } from "class-validator";
@@ -13,6 +16,8 @@ import {
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
 import { EventLinkCreateDto } from "./event-link-create.dto";
+
+export const PARTICIPANTS_LIMIT_MAX = 1_000_000;
 
 export class EventCreateDto {
   @ApiProperty({
@@ -74,12 +79,17 @@ export class EventCreateDto {
 
   @ApiPropertyOptional({
     description: "Participants limit for the event",
-    type: Number,
+    type: "integer",
+    minimum: 1,
+    maximum: PARTICIPANTS_LIMIT_MAX,
+    nullable: true,
     example: 100,
   })
   @IsOptional()
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
+  @Min(1)
+  @Max(PARTICIPANTS_LIMIT_MAX)
   participantsLimit?: number | null;
 
   @ApiPropertyOptional({
@@ -127,6 +137,18 @@ export class EventCreateDto {
   @IsString()
   @IsEmail()
   contactEmail?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      "Plain text listing the recipients of participants' data. Shown on the registration form next to the GDPR consent",
+    type: String,
+    maxLength: 5000,
+    example: "Your data is shared with KN Solvro and Example Sp. z o.o.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(5000)
+  dataRecipients?: string | null;
 
   @ApiProperty({
     description: "Unique slug for the event",

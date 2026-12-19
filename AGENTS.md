@@ -25,6 +25,14 @@ Full standard: [docs/api-docs.md](docs/api-docs.md).
 - Document path and query params with `@ApiParam` / `@ApiQuery`.
 - DTOs: follow the optional vs nullable rules in the doc. The swagger CLI plugin infers types, so do not add redundant `@ApiProperty`.
 
+## Audit log
+
+Every mutation that changes event state must record an audit log entry in the same transaction. Full guide: [docs/audit-log.md](docs/audit-log.md).
+
+- Inject `AuditLogService`, take the actor with `@CurrentAuditActor()` and call `record(tx, ...)` next to the write.
+- Log only allowlisted fields. Never log passwords, tokens or storage keys.
+- Assert the log row in the module's `*.int.spec.ts`.
+
 ## Tests
 
 Full guide: [docs/integration-tests.md](docs/integration-tests.md).
@@ -40,4 +48,5 @@ Full guide: [docs/integration-tests.md](docs/integration-tests.md).
 - Commits follow commitlint (conventional commits). CI rejects the PR otherwise.
 - Commit name format: `<type>(<optional scope>): <lowercase imperative summary>`, e.g. `fix(emails): accept null schema on email templates`. Scope is the module name (`forms`, `emails`, `organizers`). Types: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`.
 - Commit message is a single title line, no body.
+- Branch name format: `<type>/<short-kebab-case-description>`, using the same types as commits, e.g. `feat/some-feature`, `fix/something-broke`, `chore/update-deps`. No ticket or issue numbers in branch names.
 - Never edit an applied migration. Add a new one: `npx prisma migrate dev --name <name>`.
