@@ -21,6 +21,8 @@ export interface ParticipantForParsing {
   uuid: string;
   email: string;
   ticketToken?: string;
+  /** People registered by the participant, whose tickets go to the participant too */
+  companions?: { email: string; ticketToken: string }[];
   createdAt: Date;
   updatedAt: Date;
   attributes: {
@@ -91,6 +93,12 @@ export class EmailContentParserService {
       .replaceAll("'", "&#39;");
   }
 
+  private getTicketLink(eventSlug: string, ticketToken: string): string {
+    const frontendUrl = this.config.getOrThrow<string>("FRONTEND_URL");
+    const ticketUrl = `${frontendUrl}/${eventSlug}/ticket/${ticketToken}`;
+    return `<a href="${ticketUrl}">${ticketUrl}</a>`;
+  }
+
   parseEmailContent(
     emailTemplate: EmailTemplateForParsing,
     participant: ParticipantForParsing,
@@ -129,9 +137,21 @@ export class EmailContentParserService {
           if (participant.ticketToken === undefined) {
             return "";
           }
-          const frontendUrl = this.config.getOrThrow<string>("FRONTEND_URL");
-          const ticketUrl = `${frontendUrl}/${emailTemplate.event.slug}/ticket/${participant.ticketToken}`;
-          return `<a href="${ticketUrl}">${ticketUrl}</a>`;
+          const ticketLink = this.getTicketLink(
+            emailTemplate.event.slug,
+            participant.ticketToken,
+          );
+          const companions = participant.companions ?? [];
+          if (companions.length === 0) {
+            return ticketLink;
+          }
+          return [
+            `${this.escapeHtml(participant.email)}: ${ticketLink}`,
+            ...companions.map(
+              ({ email, ticketToken }) =>
+                `${this.escapeHtml(email)}: ${this.getTicketLink(emailTemplate.event.slug, ticketToken)}`,
+            ),
+          ].join("<br>");
         }
         case "/participant_created_at": {
           return participant.createdAt.toISOString();
