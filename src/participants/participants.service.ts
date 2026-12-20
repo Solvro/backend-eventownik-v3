@@ -964,10 +964,13 @@ export class ParticipantsService {
           slug: eventSlug,
         },
       },
+      // The token is the ticket itself, and this endpoint is public
+      omit: { ticketToken: true },
       include: {
         attributes: attributesInclude,
         // The participant fills in later forms for their companions too
         companions: {
+          omit: { ticketToken: true },
           include: { attributes: attributesInclude },
           orderBy: { createdAt: "asc" },
         },
