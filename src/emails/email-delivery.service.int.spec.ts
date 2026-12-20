@@ -217,7 +217,7 @@ describe("EmailDeliveryService (integration)", () => {
     });
     const linkOf = ({ ticketToken }: Participant) => {
       const url = `http://localhost:3000/${event.slug}/ticket/${ticketToken}`;
-      return `<a href="${url}">${url}</a>`;
+      return `<a href="${url}">Link do biletu</a>`;
     };
     return { event, template, main, companion, linkOf };
   }

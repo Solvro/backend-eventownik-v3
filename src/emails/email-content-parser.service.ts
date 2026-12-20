@@ -44,6 +44,9 @@ export interface ParsedEmailContent {
   attachments: ParsedEmailAttachment[];
 }
 
+/** Text of the ticket links, like the form names of the form links, instead of the long URL */
+const TICKET_LINK_TEXT = "Link do biletu";
+
 @Injectable()
 export class EmailContentParserService {
   constructor(private readonly config: ConfigService) {}
@@ -96,7 +99,7 @@ export class EmailContentParserService {
   private getTicketLink(eventSlug: string, ticketToken: string): string {
     const frontendUrl = this.config.getOrThrow<string>("FRONTEND_URL");
     const ticketUrl = `${frontendUrl}/${eventSlug}/ticket/${ticketToken}`;
-    return `<a href="${ticketUrl}">${ticketUrl}</a>`;
+    return `<a href="${ticketUrl}">${TICKET_LINK_TEXT}</a>`;
   }
 
   parseEmailContent(

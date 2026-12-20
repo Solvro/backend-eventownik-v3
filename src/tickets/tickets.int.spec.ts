@@ -545,7 +545,7 @@ describe("Tickets (integration)", () => {
       );
 
       expect(html).toBe(
-        '<p><a href="http://localhost:3000/my-event/ticket/tok123">http://localhost:3000/my-event/ticket/tok123</a></p>',
+        '<p><a href="http://localhost:3000/my-event/ticket/tok123">Link do biletu</a></p>',
       );
     });
 
