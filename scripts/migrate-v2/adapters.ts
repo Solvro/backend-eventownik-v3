@@ -93,7 +93,7 @@ const CONTENT_TYPES = new Map([
 export function createBlobAdapter(config: S3Config): EntityAdapter {
   const client = new S3Client({
     endpoint: config.endpoint,
-    region: "auto",
+    region: config.region,
     forcePathStyle: true,
     credentials: {
       accessKeyId: config.accessKey,

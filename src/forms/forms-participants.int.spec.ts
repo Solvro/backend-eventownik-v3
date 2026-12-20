@@ -1,6 +1,8 @@
+import { AuditLogService } from "src/audit-log/audit-log.service";
 import { BlocksService } from "src/blocks/blocks.service";
 import type { Attribute, Event, Form } from "src/generated/prisma/client";
-import { AttributeType } from "src/generated/prisma/enums";
+import { AttributeType, EventLinkType } from "src/generated/prisma/enums";
+import { ParticipantListingDto } from "src/participants/dto/participant-listing.dto";
 import { ParticipantsService } from "src/participants/participants.service";
 import { PrismaService } from "src/prisma/prisma.service";
 import { StorageService } from "src/storage/storage.service";
@@ -16,23 +18,27 @@ import { FormsService } from "./forms.service";
 
 describe("Forms -> Participants Integration", () => {
   let formsService: FormsService;
+  let participantsService: ParticipantsService;
   let prisma: PrismaService;
   let mockStorageService: {
     upload: jest.Mock;
     delete: jest.Mock;
-    getUrl: jest.Mock;
+    getSignedUrl: jest.Mock;
     extractKey: jest.Mock;
   };
 
   const createdEventUuids: string[] = [];
+  const registrationConsent = { gdprConsent: true, termsAccepted: true };
+  const requestMetadata = { ip: "203.0.113.5", userAgent: "int-test-agent" };
 
   beforeAll(async () => {
     mockStorageService = {
       upload: jest.fn(),
       delete: jest.fn(),
-      getUrl: jest.fn(
-        (bucket: string, key: string) =>
-          `https://cdn.example.com/${bucket}/${key}`,
+      getSignedUrl: jest.fn(
+        // eslint-disable-next-line @typescript-eslint/require-await
+        async (bucket: string, key: string) =>
+          `https://cdn.example.com/${bucket}/${key}?signed=1`,
       ),
       extractKey: jest.fn((_bucket: string, value: string) => value),
     };
@@ -41,6 +47,7 @@ describe("Forms -> Participants Integration", () => {
       providers: [
         FormsService,
         ParticipantsService,
+        AuditLogService,
         BlocksService,
         PrismaService,
         {
@@ -61,6 +68,7 @@ describe("Forms -> Participants Integration", () => {
     }).compile();
 
     formsService = module.get<FormsService>(FormsService);
+    participantsService = module.get<ParticipantsService>(ParticipantsService);
     prisma = module.get<PrismaService>(PrismaService);
   });
 
@@ -86,6 +94,29 @@ describe("Forms -> Participants Integration", () => {
     });
     createdEventUuids.push(event.uuid);
     return event;
+  }
+
+  async function createRegistrationForm(
+    options: { dataRecipients?: string; hasPolicyLink?: boolean } = {},
+  ) {
+    const event = await createEvent();
+    const form = await createForm(event.uuid);
+    await prisma.event.update({
+      where: { uuid: event.uuid },
+      data: {
+        registerFormUuid: form.uuid,
+        dataRecipients: options.dataRecipients,
+        ...(options.hasPolicyLink === true && {
+          links: {
+            create: {
+              type: EventLinkType.policy,
+              url: "https://example.com/terms",
+            },
+          },
+        }),
+      },
+    });
+    return { event, form };
   }
 
   async function createAttribute(
@@ -150,6 +181,7 @@ describe("Forms -> Participants Integration", () => {
 
       const submissionData = {
         email: `participant-${String(Date.now())}@example.com`,
+        ...registrationConsent,
         attributes: [[{ attributeUuid: selectAttribute.uuid, value: "" }]],
       } as unknown as FormSubmitionDto;
 
@@ -157,6 +189,7 @@ describe("Forms -> Participants Integration", () => {
         event.slug,
         form.uuid,
         submissionData,
+        requestMetadata,
       );
 
       expect(participant).toBeDefined();
@@ -187,6 +220,7 @@ describe("Forms -> Participants Integration", () => {
 
       const submissionData = {
         email: `participant-${String(Date.now())}@example.com`,
+        ...registrationConsent,
         attributes: [[{ attributeUuid: dateAttribute.uuid, value: "" }]],
       } as unknown as FormSubmitionDto;
 
@@ -194,9 +228,188 @@ describe("Forms -> Participants Integration", () => {
         event.slug,
         form.uuid,
         submissionData,
+        requestMetadata,
       );
 
       expect(participant).toBeDefined();
+    });
+  });
+
+  describe("registration consent", () => {
+    it("stores the consent evidence together with the participant", async () => {
+      const { event, form } = await createRegistrationForm({
+        dataRecipients: "Shared with Example Sp. z o.o.",
+        hasPolicyLink: true,
+      });
+      const before = new Date();
+
+      const participant = await formsService.formSubmit(
+        event.slug,
+        form.uuid,
+        {
+          email: `consent-${String(Date.now())}@example.com`,
+          ...registrationConsent,
+          attributes: [],
+        } as unknown as FormSubmitionDto,
+        requestMetadata,
+      );
+
+      const consent = await prisma.participantConsent.findUnique({
+        where: { participantUuid: participant.uuid },
+      });
+      expect(consent).toMatchObject({
+        ip: requestMetadata.ip,
+        userAgent: requestMetadata.userAgent,
+        dataRecipientsSnapshot: "Shared with Example Sp. z o.o.",
+      });
+      expect(consent?.gdprConsentedAt.getTime()).toBeGreaterThanOrEqual(
+        before.getTime(),
+      );
+      expect(consent?.termsAcceptedAt).toEqual(consent?.gdprConsentedAt);
+    });
+
+    it("keeps the original dataRecipients text after the admin edits it", async () => {
+      const { event, form } = await createRegistrationForm({
+        dataRecipients: "Old recipients",
+      });
+
+      const participant = await formsService.formSubmit(
+        event.slug,
+        form.uuid,
+        {
+          email: `snapshot-${String(Date.now())}@example.com`,
+          ...registrationConsent,
+          attributes: [],
+        } as unknown as FormSubmitionDto,
+        requestMetadata,
+      );
+      await prisma.event.update({
+        where: { uuid: event.uuid },
+        data: { dataRecipients: "New recipients" },
+      });
+
+      const consent = await prisma.participantConsent.findUnique({
+        where: { participantUuid: participant.uuid },
+      });
+      expect(consent?.dataRecipientsSnapshot).toBe("Old recipients");
+    });
+
+    it("creates neither participant nor consent when consent is missing", async () => {
+      const { event, form } = await createRegistrationForm();
+      const email = `no-consent-${String(Date.now())}@example.com`;
+
+      await expect(
+        formsService.formSubmit(
+          event.slug,
+          form.uuid,
+          { email, attributes: [] } as unknown as FormSubmitionDto,
+          requestMetadata,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(
+        await prisma.participant.count({ where: { eventUuid: event.uuid } }),
+      ).toBe(0);
+    });
+
+    it("rejects the registration without terms when the event has a policy link", async () => {
+      const { event, form } = await createRegistrationForm({
+        hasPolicyLink: true,
+      });
+
+      await expect(
+        formsService.formSubmit(
+          event.slug,
+          form.uuid,
+          {
+            email: `no-terms-${String(Date.now())}@example.com`,
+            gdprConsent: true,
+            attributes: [],
+          } as unknown as FormSubmitionDto,
+          requestMetadata,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(
+        await prisma.participant.count({ where: { eventUuid: event.uuid } }),
+      ).toBe(0);
+    });
+
+    it("registers without terms and stores no terms acceptance when the event has no policy link", async () => {
+      const { event, form } = await createRegistrationForm();
+
+      const participant = await formsService.formSubmit(
+        event.slug,
+        form.uuid,
+        {
+          email: `without-terms-${String(Date.now())}@example.com`,
+          gdprConsent: true,
+          attributes: [],
+        } as unknown as FormSubmitionDto,
+        requestMetadata,
+      );
+
+      const consent = await prisma.participantConsent.findUnique({
+        where: { participantUuid: participant.uuid },
+      });
+      expect(consent?.gdprConsentedAt).toBeInstanceOf(Date);
+      expect(consent?.termsAcceptedAt).toBeNull();
+    });
+
+    it("removes the consent row when the participant is deleted", async () => {
+      const { event, form } = await createRegistrationForm();
+      const participant = await formsService.formSubmit(
+        event.slug,
+        form.uuid,
+        {
+          email: `erasure-${String(Date.now())}@example.com`,
+          ...registrationConsent,
+          attributes: [],
+        } as unknown as FormSubmitionDto,
+        requestMetadata,
+      );
+
+      await prisma.participant.delete({ where: { uuid: participant.uuid } });
+
+      expect(
+        await prisma.participantConsent.count({
+          where: { participantUuid: participant.uuid },
+        }),
+      ).toBe(0);
+    });
+
+    it("reports consent in the participants list", async () => {
+      const { event, form } = await createRegistrationForm();
+      await formsService.formSubmit(
+        event.slug,
+        form.uuid,
+        {
+          email: `listed-${String(Date.now())}@example.com`,
+          ...registrationConsent,
+          attributes: [],
+        } as unknown as FormSubmitionDto,
+        requestMetadata,
+      );
+      await prisma.participant.create({
+        data: {
+          email: `imported-${String(Date.now())}@example.com`,
+          eventUuid: event.uuid,
+        },
+      });
+
+      const list = await participantsService.findAll(
+        event.uuid,
+        new ParticipantListingDto(),
+      );
+
+      const byPrefix = (prefix: string) =>
+        list.data.find((p) => p.email.startsWith(prefix));
+      expect(byPrefix("listed-")).toMatchObject({ gdprConsent: true });
+      expect(byPrefix("listed-")?.gdprConsentAt).toBeInstanceOf(Date);
+      expect(byPrefix("imported-")).toMatchObject({
+        gdprConsent: false,
+        gdprConsentAt: null,
+      });
     });
   });
 
@@ -304,6 +517,7 @@ describe("Forms -> Participants Integration", () => {
 
       const submissionData = {
         email: `participant-${String(Date.now())}@example.com`,
+        ...registrationConsent,
         attributes: [
           [{ attributeUuid: drawingAttribute.uuid, value: uploadedFile.uuid }],
         ],
@@ -313,6 +527,7 @@ describe("Forms -> Participants Integration", () => {
         event.slug,
         form.uuid,
         submissionData,
+        requestMetadata,
       );
 
       const storedAttribute = await prisma.participantAttribute.findUnique({
@@ -352,13 +567,19 @@ describe("Forms -> Participants Integration", () => {
 
       const submissionData = {
         email: `participant-${String(Date.now())}@example.com`,
+        ...registrationConsent,
         attributes: [
           [{ attributeUuid: drawingAttribute.uuid, value: uploadedFile.uuid }],
         ],
       } as unknown as FormSubmitionDto;
 
       await expect(
-        formsService.formSubmit(event.slug, form.uuid, submissionData),
+        formsService.formSubmit(
+          event.slug,
+          form.uuid,
+          submissionData,
+          requestMetadata,
+        ),
       ).rejects.toThrow(BadRequestException);
     });
   });

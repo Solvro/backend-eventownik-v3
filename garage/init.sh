@@ -22,5 +22,4 @@ garage key import --yes -n local-dev "$ACCESS_KEY" "$SECRET_KEY" || true
 for bucket in $BUCKETS; do
   garage bucket create "$bucket" || true
   garage bucket allow --read --write --owner "$bucket" --key local-dev
-  garage bucket website --allow "$bucket"
 done

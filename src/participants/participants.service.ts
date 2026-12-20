@@ -1,4 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { normalizeParticipantAttributeValue } from "src/attributes/attribute-value-normalizer";
+import { participantActor } from "src/audit-log/audit-actor";
+import {
+  AuditAction,
+  AuditEntityType,
+} from "src/audit-log/audit-log.constants";
+import { AuditLogService } from "src/audit-log/audit-log.service";
+import type {
+  AuditActor,
+  AuditChange,
+  AuditEntry,
+} from "src/audit-log/audit-log.types";
 import { PageMetaDto } from "src/common/dto/page-meta.dto";
 import { PageDto } from "src/common/dto/page.dto";
 import { AttributeChangedEvent } from "src/common/events/attribute-changed.event";
@@ -13,7 +25,9 @@ import {
   Attribute,
   AttributeType,
   EmailTemplate,
+  LogTrigger,
   ParticipantAttribute,
+  ParticipantConsent,
   ParticipantEmailStatus,
   Prisma,
   Participant as PrismaParticipant,
@@ -45,6 +59,7 @@ type ParticipantWithRelations = PrismaParticipant & {
   emails?: (ParticipantEmailStatus & {
     email?: EmailTemplate | null;
   })[];
+  consent?: ParticipantConsent | null;
 };
 
 const FILE_LIKE_ATTRIBUTE_TYPES: AttributeType[] = [
@@ -58,6 +73,33 @@ function isFileLikeAttributeType(
   return type != null && FILE_LIKE_ATTRIBUTE_TYPES.includes(type);
 }
 
+export interface ParticipantCreationAudit {
+  actor: AuditActor;
+  action:
+    | typeof AuditAction.ParticipantCreated
+    | typeof AuditAction.ParticipantImported;
+  correlationId?: string;
+}
+
+function toAuditValue(value: unknown): Prisma.JsonValue {
+  if (
+    value === undefined ||
+    value === null ||
+    value === Prisma.JsonNull ||
+    value === Prisma.DbNull
+  ) {
+    return null;
+  }
+  return value as Prisma.JsonValue;
+}
+
+export interface ParticipantConsentInput {
+  givenAt: Date;
+  termsAccepted: boolean;
+  ip: string;
+  userAgent: string | null;
+}
+
 @Injectable()
 export class ParticipantsService {
   constructor(
@@ -65,29 +107,47 @@ export class ParticipantsService {
     private readonly storageService: StorageService,
     private readonly configService: ConfigService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly auditLog: AuditLogService,
   ) {}
 
-  private mapToEntity(participant: ParticipantWithRelations): Participant {
+  private async resolveFileValue<T>(
+    attributeType: AttributeType | undefined,
+    value: T,
+  ): Promise<T | string> {
+    if (
+      isFileLikeAttributeType(attributeType) &&
+      typeof value === "string" &&
+      value.length > 0
+    ) {
+      return this.storageService.getSignedUrl(
+        this.configService.getOrThrow<string>("S3_BUCKET_FORMS"),
+        value,
+      );
+    }
+    return value;
+  }
+
+  private async mapToEntity(
+    participant: ParticipantWithRelations,
+  ): Promise<Participant> {
+    const attributes = await Promise.all(
+      (participant.attributes ?? []).map(async (attribute) => ({
+        uuid: attribute.attributeUuid,
+        name: attribute.attribute?.name ?? "",
+        value: await this.resolveFileValue(
+          attribute.attribute?.type,
+          attribute.value,
+        ),
+        createdAt: attribute.createdAt,
+        updatedAt: attribute.updatedAt,
+      })),
+    );
+
     return {
       uuid: participant.uuid,
       email: participant.email,
       createdAt: participant.createdAt,
-      attributes:
-        participant.attributes?.map((attribute) => ({
-          uuid: attribute.attributeUuid,
-          name: attribute.attribute?.name ?? "",
-          value:
-            isFileLikeAttributeType(attribute.attribute?.type) &&
-            typeof attribute.value === "string" &&
-            attribute.value.length > 0
-              ? this.storageService.getUrl(
-                  this.configService.getOrThrow("S3_BUCKET_FORMS"),
-                  attribute.value,
-                )
-              : attribute.value,
-          createdAt: attribute.createdAt,
-          updatedAt: attribute.updatedAt,
-        })) ?? [],
+      attributes,
       emails: participant.emails?.map((emailStatus) => ({
         uuid: emailStatus.uuid,
         status: emailStatus.status,
@@ -98,6 +158,12 @@ export class ParticipantsService {
         trigger: emailStatus.email?.trigger,
         triggerConfig: emailStatus.email?.triggerConfig,
       })),
+      ...(participant.consent === undefined
+        ? {}
+        : {
+            gdprConsent: participant.consent !== null,
+            gdprConsentAt: participant.consent?.gdprConsentedAt ?? null,
+          }),
     };
   }
 
@@ -243,11 +309,13 @@ export class ParticipantsService {
   async create(
     eventUuid: string,
     createDto: ParticipantCreateDto,
+    actor: AuditActor,
   ): Promise<Participant> {
     return this.register(
       eventUuid,
       createDto.email,
       createDto.participantAttributes,
+      { audit: { actor, action: AuditAction.ParticipantCreated } },
     );
   }
 
@@ -255,7 +323,11 @@ export class ParticipantsService {
     eventUuid: string,
     email: string,
     participantAttributes?: ParticipantAttributeDto[],
-    options: { trustedFileValues?: boolean } = {},
+    options: {
+      trustedFileValues?: boolean;
+      consent?: ParticipantConsentInput;
+      audit?: ParticipantCreationAudit;
+    } = {},
   ): Promise<Participant> {
     try {
       const participant = await this.prisma.$transaction(async (tx) => {
@@ -277,12 +349,54 @@ export class ParticipantsService {
             attributes: {
               create: attributesToCreate,
             },
+            ...(options.consent === undefined
+              ? {}
+              : {
+                  consent: {
+                    create: {
+                      gdprConsentedAt: options.consent.givenAt,
+                      termsAcceptedAt: options.consent.termsAccepted
+                        ? options.consent.givenAt
+                        : null,
+                      ip: options.consent.ip,
+                      userAgent: options.consent.userAgent,
+                      dataRecipientsSnapshot: event.dataRecipients,
+                    },
+                  },
+                }),
           },
           include: {
             attributes: {
               include: { attribute: true },
             },
           },
+        });
+
+        const attributeChanges = await this.auditLog.attributeValueChanges(
+          tx,
+          createdParticipant.attributes.map((attribute) => ({
+            attribute: {
+              uuid: attribute.attribute.uuid,
+              name: attribute.attribute.name,
+              type: attribute.attribute.type,
+            },
+            before: null,
+            after: attribute.value,
+          })),
+        );
+
+        await this.auditLog.record(tx, {
+          eventUuid,
+          action: options.audit?.action ?? AuditAction.ParticipantRegistered,
+          actor: options.audit?.actor ?? participantActor(createdParticipant),
+          entityType: AuditEntityType.Participant,
+          entityUuid: createdParticipant.uuid,
+          entityLabel: createdParticipant.email,
+          changes: [
+            { kind: "value", field: "email", from: null, to: email },
+            ...attributeChanges,
+          ],
+          correlationId: options.audit?.correlationId,
         });
 
         return this.mapToEntity(createdParticipant);
@@ -311,9 +425,10 @@ export class ParticipantsService {
     eventUuid: string,
     participantUuid: string,
     updateDto: ParticipantUpdateDto,
-    options: { trustedFileValues?: boolean } = {},
+    options: { trustedFileValues?: boolean; actor: AuditActor },
   ): Promise<Participant> {
     const { participantAttributes, ...updates } = updateDto;
+    const { actor: requestedActor } = options;
 
     const participant = await this.prisma.participant.findUnique({
       where: { uuid: participantUuid },
@@ -323,12 +438,23 @@ export class ParticipantsService {
       throw new NotFoundException("Participant not found in this event");
     }
 
+    const actor: AuditActor =
+      requestedActor.type === LogTrigger.PARTICIPANT &&
+      requestedActor.name === undefined
+        ? { ...requestedActor, name: participant.email }
+        : requestedActor;
+
     try {
       const fileKeysToDelete: string[] = [];
       let savedAttributes: Prisma.ParticipantAttributeUncheckedCreateWithoutParticipantInput[] =
         [];
       const result = await this.prisma.$transaction(async (tx) => {
         const dataToUpdate: Prisma.ParticipantUpdateInput = { ...updates };
+        const changes: AuditChange[] = this.auditLog.fieldChanges(
+          { email: participant.email },
+          { email: updates.email ?? participant.email },
+          ["email"],
+        );
 
         if (participantAttributes !== undefined) {
           const attributesToSave = await this.prepareAttributesForSave(
@@ -346,6 +472,38 @@ export class ParticipantsService {
           );
 
           if (attributeUuidsToUpdate.length > 0) {
+            const existingAttributes = await tx.participantAttribute.findMany({
+              where: {
+                participantUuid,
+                attributeUuid: { in: attributeUuidsToUpdate },
+              },
+              select: { attributeUuid: true, value: true },
+            });
+            const previousValues = new Map(
+              existingAttributes.map((attribute) => [
+                attribute.attributeUuid,
+                attribute.value,
+              ]),
+            );
+            const attributeReferences = await tx.attribute.findMany({
+              where: { uuid: { in: attributeUuidsToUpdate } },
+              select: { uuid: true, name: true, type: true },
+            });
+            changes.push(
+              ...(await this.auditLog.attributeValueChanges(
+                tx,
+                attributeReferences.map((attribute) => ({
+                  attribute,
+                  before: previousValues.get(attribute.uuid) ?? null,
+                  after: toAuditValue(
+                    attributesToSave.find(
+                      (saved) => saved.attributeUuid === attribute.uuid,
+                    )?.value,
+                  ),
+                })),
+              )),
+            );
+
             const existingFileAttributes =
               await tx.participantAttribute.findMany({
                 where: {
@@ -396,6 +554,18 @@ export class ParticipantsService {
           },
         });
 
+        if (changes.length > 0) {
+          await this.auditLog.record(tx, {
+            eventUuid,
+            action: AuditAction.ParticipantUpdated,
+            actor,
+            entityType: AuditEntityType.Participant,
+            entityUuid: participantUuid,
+            entityLabel: updatedParticipant.email,
+            changes,
+          });
+        }
+
         return this.mapToEntity(updatedParticipant);
       });
 
@@ -442,7 +612,7 @@ export class ParticipantsService {
     }
   }
 
-  async remove(eventUuid: string, participantUuid: string) {
+  async remove(eventUuid: string, participantUuid: string, actor: AuditActor) {
     const participant = await this.prisma.participant.findFirst({
       where: { uuid: participantUuid, eventUuid },
       include: {
@@ -456,8 +626,19 @@ export class ParticipantsService {
       throw new NotFoundException("Participant not found");
     }
 
-    await this.prisma.participant.delete({
-      where: { uuid: participantUuid },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.participant.delete({ where: { uuid: participantUuid } });
+      await this.auditLog.record(tx, {
+        eventUuid,
+        action: AuditAction.ParticipantDeleted,
+        actor,
+        entityType: AuditEntityType.Participant,
+        entityUuid: participantUuid,
+        entityLabel: participant.email,
+        changes: [
+          { kind: "value", field: "email", from: participant.email, to: null },
+        ],
+      });
     });
 
     this.eventEmitter.emit(
@@ -492,21 +673,53 @@ export class ParticipantsService {
     }
   }
 
-  async removeMany(eventUuid: string, participantsToUnregisterIds: string[]) {
-    const participants = await this.prisma.participant.findMany({
-      where: { uuid: { in: participantsToUnregisterIds }, eventUuid },
-      include: {
-        attributes: {
-          include: { attribute: true },
+  async removeMany(
+    eventUuid: string,
+    participantsToUnregisterIds: string[],
+    actor: AuditActor,
+  ) {
+    const correlationId = randomUUID();
+    const participants = await this.prisma.$transaction(async (tx) => {
+      const found = await tx.participant.findMany({
+        where: { uuid: { in: participantsToUnregisterIds }, eventUuid },
+        include: {
+          attributes: {
+            include: { attribute: true },
+          },
         },
-      },
-    });
-
-    await this.prisma.participant.deleteMany({
-      where: {
-        uuid: { in: participantsToUnregisterIds },
-        eventUuid,
-      },
+      });
+      const { count } = await tx.participant.deleteMany({
+        where: {
+          uuid: { in: found.map((participant) => participant.uuid) },
+          eventUuid,
+        },
+      });
+      if (count !== found.length) {
+        throw new ConflictException(
+          "Participants were modified concurrently, try again",
+        );
+      }
+      await this.auditLog.recordMany(
+        tx,
+        found.map((participant) => ({
+          eventUuid,
+          action: AuditAction.ParticipantDeleted,
+          actor,
+          entityType: AuditEntityType.Participant,
+          entityUuid: participant.uuid,
+          entityLabel: participant.email,
+          changes: [
+            {
+              kind: "value" as const,
+              field: "email",
+              from: participant.email,
+              to: null,
+            },
+          ],
+          correlationId,
+        })),
+      );
+      return found;
     });
 
     for (const participant of participants) {
@@ -616,14 +829,15 @@ export class ParticipantsService {
             },
             include: { attribute: true },
           },
+          consent: true,
         },
       }),
     ]);
 
     const pageMetaDto = new PageMetaDto({ itemCount, pageOptionsDto: query });
 
-    const data = participants.map((participant) =>
-      this.mapToEntity(participant),
+    const data = await Promise.all(
+      participants.map(async (participant) => this.mapToEntity(participant)),
     );
 
     return new PageDto(data, pageMetaDto);
@@ -642,6 +856,7 @@ export class ParticipantsService {
         emails: {
           include: { email: true },
         },
+        consent: true,
       },
     });
 
@@ -683,18 +898,17 @@ export class ParticipantsService {
       throw new NotFoundException("Participant not found");
     }
 
-    const bucket = this.configService.getOrThrow<string>("S3_BUCKET_FORMS");
     return {
       ...participant,
-      attributes: participant.attributes.map((attribute) => ({
-        ...attribute,
-        value:
-          isFileLikeAttributeType(attribute.attribute.type) &&
-          typeof attribute.value === "string" &&
-          attribute.value.length > 0
-            ? this.storageService.getUrl(bucket, attribute.value)
-            : attribute.value,
-      })),
+      attributes: await Promise.all(
+        participant.attributes.map(async (attribute) => ({
+          ...attribute,
+          value: await this.resolveFileValue(
+            attribute.attribute.type,
+            attribute.value,
+          ),
+        })),
+      ),
     };
   }
 
@@ -703,6 +917,7 @@ export class ParticipantsService {
     attributeUuid: string,
     newValue: string | undefined,
     participantIds: string[],
+    actor: AuditActor,
   ) {
     // Verify event and attribute
     const attribute = await this.prisma.attribute.findUnique({
@@ -762,6 +977,55 @@ export class ParticipantsService {
         );
         fileKeysToDelete.push(...staleKeys);
       }
+
+      const previousAttributes = await tx.participantAttribute.findMany({
+        where: {
+          attributeUuid,
+          participantUuid: { in: uniqueParticipantIds },
+        },
+        select: { participantUuid: true, value: true },
+      });
+      const previousValues = new Map(
+        previousAttributes.map((previous) => [
+          previous.participantUuid,
+          previous.value,
+        ]),
+      );
+      const participantEmails = await tx.participant.findMany({
+        where: { uuid: { in: uniqueParticipantIds } },
+        select: { uuid: true, email: true },
+      });
+      const attributeRef = {
+        uuid: attribute.uuid,
+        name: attribute.name,
+        type: attribute.type,
+      };
+      const correlationId = randomUUID();
+      const allChanges = await this.auditLog.attributeValueChangesByInput(
+        tx,
+        participantEmails.map(({ uuid }) => ({
+          attribute: attributeRef,
+          before: previousValues.get(uuid) ?? null,
+          after: toAuditValue(valueToSave),
+        })),
+      );
+      const auditEntries: AuditEntry[] = [];
+      for (const [index, { uuid, email }] of participantEmails.entries()) {
+        const change = allChanges[index];
+        if (change !== null) {
+          auditEntries.push({
+            eventUuid,
+            action: AuditAction.ParticipantUpdated,
+            actor,
+            entityType: AuditEntityType.Participant,
+            entityUuid: uuid,
+            entityLabel: email,
+            changes: [change],
+            correlationId,
+          });
+        }
+      }
+      await this.auditLog.recordMany(tx, auditEntries);
 
       // Delete existing
       await tx.participantAttribute.deleteMany({

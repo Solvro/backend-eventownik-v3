@@ -1,4 +1,6 @@
 import type { Response } from "express";
+import type { AuditActor } from "src/audit-log/audit-log.types";
+import { LogTrigger } from "src/generated/prisma/client";
 import { PrismaService } from "src/prisma/prisma.service";
 import { StorageService } from "src/storage/storage.service";
 
@@ -17,6 +19,12 @@ const mockResponseFunction = () => {
   return response as Response;
 };
 
+const ACTOR: AuditActor = {
+  type: LogTrigger.ADMIN,
+  uuid: "00000000-0000-4000-8000-0000000000aa",
+  name: "Test Admin",
+};
+
 describe("ParticipantsAttributesController", () => {
   let controller: ParticipantsAttributesController;
 
@@ -31,7 +39,7 @@ describe("ParticipantsAttributesController", () => {
   };
 
   const mockStorageService = {
-    getUrl: jest.fn(),
+    getSignedUrl: jest.fn(),
   };
 
   const mockConfigService = {
@@ -113,7 +121,7 @@ describe("ParticipantsAttributesController", () => {
       mockPrismaService.participantAttribute.findFirst.mockResolvedValue({
         value: "test.pdf",
       });
-      mockStorageService.getUrl.mockReturnValue(
+      mockStorageService.getSignedUrl.mockResolvedValue(
         "https://storage.example.com/forms-bucket/test.pdf",
       );
       const response = mockResponseFunction();
@@ -125,7 +133,7 @@ describe("ParticipantsAttributesController", () => {
         response,
       );
 
-      expect(mockStorageService.getUrl).toHaveBeenCalledWith(
+      expect(mockStorageService.getSignedUrl).toHaveBeenCalledWith(
         "forms-bucket",
         "test.pdf",
       );
@@ -147,13 +155,14 @@ describe("ParticipantsAttributesController", () => {
 
       mockParticipantsService.bulkUpdateAttributes.mockResolvedValue(null);
 
-      await controller.bulkUpdate(eventUuid, attributeUuid, dto);
+      await controller.bulkUpdate(eventUuid, attributeUuid, dto, ACTOR);
 
       expect(mockParticipantsService.bulkUpdateAttributes).toHaveBeenCalledWith(
         eventUuid,
         attributeUuid,
         "newVal",
         ["p-1", "p-2"],
+        ACTOR,
       );
     });
   });

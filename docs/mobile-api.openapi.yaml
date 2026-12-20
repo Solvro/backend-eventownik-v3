@@ -1,0 +1,2163 @@
+openapi: 3.0.3
+info:
+  title: Eventownik - API aplikacji mobilnej
+  version: 0.1.0
+  description: |
+    Wspólny schemat dla backendu i aplikacji mobilnej. Obie strony implementują według niego, niezależnie od kolejności.
+
+    - Zakres: wszystko, co ma działać do końca stycznia. Czat, moderacja, Bingo i BeerReal dojdą później.
+    - Zmiana kształtu zaczyna się od zmiany w tym pliku i informacji dla drugiej strony.
+    - `x-issue` wskazuje task backendowy, `x-status: waiting` oznacza, że endpoint czeka na otwartą decyzję.
+    - Zachowania, których nie widać w schemacie (tryb offline, odświeżanie, uprawnienia), opisuje `mobile-api-contract.md`.
+servers:
+  - url: http://localhost:3000/api/v3
+security:
+  - participant: []
+tags:
+  - { name: Logowanie }
+  - { name: Eventy }
+  - { name: Profil }
+  - { name: Informacje }
+  - { name: Ogłoszenia }
+  - { name: Powiadomienia }
+  - { name: Zdjęcia }
+  - { name: Sztab - uczestnicy }
+  - { name: Sztab - obecność }
+  - { name: Sztab - ogłoszenia }
+  - { name: Gry }
+  - { name: Gra nocna }
+  - { name: Konkurs na zdjęcie }
+  - { name: Mafia }
+
+paths:
+  # ---------- Logowanie ----------
+  /participants-auth/request-code:
+    post:
+      tags: [Logowanie]
+      operationId: requestLoginCode
+      summary: Wysłanie kodu logowania na mail
+      description: Odpowiedź jest zawsze taka sama, także dla nieznanego maila. Limit to 3 prośby na 15 minut.
+      x-issue: "#154"
+      security: []
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/RequestCode" } },
+          }
+      responses:
+        "200":
+          description: Przyjęto
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/RequestCodeResult" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /participants-auth/verify-code:
+    post:
+      tags: [Logowanie]
+      operationId: verifyLoginCode
+      summary: Zalogowanie kodem
+      description: Kod jest ważny 10 minut, jednorazowy i ma 5 prób.
+      x-issue: "#154"
+      security: []
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/VerifyCode" } },
+          }
+      responses:
+        "200":
+          description: Zalogowano
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/Tokens" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401":
+          {
+            description: Zły albo nieważny kod,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/ApiError" } },
+              },
+          }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /participants-auth/refresh:
+    post:
+      tags: [Logowanie]
+      operationId: refreshSession
+      summary: Odświeżenie tokenu
+      description: Po zgubionej odpowiedzi można powtórzyć żądanie ze starym tokenem.
+      x-issue: "#154"
+      security: []
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/RefreshToken" } },
+          }
+      responses:
+        "200":
+          description: Nowa para tokenów
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/Tokens" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /participants-auth/logout:
+    post:
+      tags: [Logowanie]
+      operationId: logout
+      summary: Wylogowanie na tym urządzeniu
+      description: Usuwa też urządzenie z powiadomień.
+      x-issue: "#154"
+      security: []
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/RefreshToken" } },
+          }
+      responses:
+        "204": { description: Wylogowano }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  # ---------- Eventy ----------
+  /app/me/events:
+    get:
+      tags: [Eventy]
+      operationId: getMyEvents
+      summary: Eventy, do których konto ma dostęp
+      x-issue: T04
+      responses:
+        "200":
+          description: Lista eventów, może być pusta
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/AppEvent" },
+                    },
+                },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /app/{eventId}:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Eventy]
+      operationId: getEvent
+      summary: Event i konfiguracja aplikacji
+      x-issue: T04
+      responses:
+        "200":
+          description: Szczegóły eventu
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/AppEventDetails" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ---------- Profil ----------
+  /app/{eventId}/me:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Profil]
+      operationId: getMe
+      summary: Ja w tym evencie, z profilem i uprawnieniami Sztabu
+      x-issue: T04, T05, T09
+      responses:
+        "200":
+          description: Zalogowany uczestnik
+          content:
+            {
+              application/json: { schema: { $ref: "#/components/schemas/Me" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/me/profile:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    put:
+      tags: [Profil]
+      operationId: updateMyProfile
+      summary: Utworzenie albo zmiana własnego profilu
+      x-issue: T09
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/UpdateProfile" } },
+          }
+      responses:
+        "200":
+          description: Zapisany profil
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/Profile" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /app/{eventId}/me/attributes:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Profil]
+      operationId: getMyAttributes
+      summary: Własne dane z zapisów, tylko dopuszczone przez organizatora
+      x-issue: T20
+      responses:
+        "200":
+          description: Atrybuty
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/AttributeView" },
+                    },
+                },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/me/qr:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Profil]
+      operationId: getMyQr
+      summary: Własny kod QR
+      x-issue: T20
+      responses:
+        "200":
+          description: Treść kodu do wyrenderowania
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/ParticipantQr" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ---------- Informacje ----------
+  /app/{eventId}/schedule:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Informacje]
+      operationId: getSchedule
+      summary: Harmonogram, posortowany po startsAt
+      x-issue: T08
+      responses:
+        "200":
+          description: Punkty harmonogramu
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/ScheduleItem" },
+                    },
+                },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/faq:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Informacje]
+      operationId: getFaq
+      summary: Pytania i odpowiedzi, w kolejności do wyświetlenia
+      x-issue: T08
+      responses:
+        "200":
+          description: FAQ
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/FaqItem" },
+                    },
+                },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/sos-contacts:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Informacje]
+      operationId: getSosContacts
+      summary: Numery SOS, w kolejności do wyświetlenia
+      x-issue: T08
+      responses:
+        "200":
+          description: Numery
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/SosContact" },
+                    },
+                },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/maps:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Informacje]
+      operationId: getMaps
+      summary: Mapki jako obrazki, w kolejności do wyświetlenia
+      x-issue: T08
+      responses:
+        "200":
+          description: Mapki
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/EventMap" },
+                    },
+                },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/links:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Informacje]
+      operationId: getLinks
+      summary: Linki i regulamin
+      x-issue: T08
+      responses:
+        "200":
+          description: Linki
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/EventLink" },
+                    },
+                },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ---------- Ogłoszenia ----------
+  /app/{eventId}/announcements:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Ogłoszenia]
+      operationId: getAnnouncements
+      summary: Ogłoszenia, od najnowszych
+      x-issue: T12
+      parameters:
+        - name: active
+          in: query
+          description: true zwraca tylko aktualnie wyświetlane (kafelki na stronę główną), bez parametru cała historia
+          schema: { type: boolean }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Before" }
+      responses:
+        "200":
+          description: Ogłoszenia
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/AnnouncementFeed" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ---------- Powiadomienia ----------
+  /app/me/devices:
+    post:
+      tags: [Powiadomienia]
+      operationId: registerDevice
+      summary: Rejestracja telefonu do powiadomień
+      description: Powtórzenie z tym samym tokenem jest bezpieczne.
+      x-issue: T06, T07
+      x-status: waiting
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/RegisterDevice" } },
+          }
+      responses:
+        "201":
+          description: Zarejestrowano
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/Device" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          {
+            description: Backend nie ma jeszcze skonfigurowanej wysyłki powiadomień,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/ApiError" } },
+              },
+          }
+  /app/me/devices/{deviceId}:
+    parameters:
+      - {
+          name: deviceId,
+          in: path,
+          required: true,
+          schema: { type: string, format: uuid },
+        }
+    delete:
+      tags: [Powiadomienia]
+      operationId: removeDevice
+      summary: Wyrejestrowanie telefonu
+      x-issue: T06
+      x-status: waiting
+      responses:
+        "204": { description: Usunięto }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /app/{eventId}/me/notifications:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Powiadomienia]
+      operationId: getNotificationSettings
+      summary: Ustawienia powiadomień w tym evencie
+      x-issue: T06, T21
+      responses:
+        "200":
+          description: Ustawienia
+          content:
+            {
+              application/json:
+                {
+                  schema: { $ref: "#/components/schemas/NotificationSettings" },
+                },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Powiadomienia]
+      operationId: updateNotificationSettings
+      summary: Zmiana ustawień powiadomień
+      x-issue: T06, T21
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/NotificationSettings" } },
+          }
+      responses:
+        "200":
+          description: Zapisane ustawienia
+          content:
+            {
+              application/json:
+                {
+                  schema: { $ref: "#/components/schemas/NotificationSettings" },
+                },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ---------- Zdjęcia ----------
+  /app/{eventId}/media:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    post:
+      tags: [Zdjęcia]
+      operationId: uploadImage
+      summary: Wgranie zdjęcia
+      description: Zwrócone id wysyła się potem jako photoId. Nieużyte zdjęcie backend sam usuwa.
+      x-issue: T02
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  {
+                    type: string,
+                    format: binary,
+                    description: "JPEG, PNG albo WebP",
+                  }
+      responses:
+        "201":
+          description: Wgrano
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/Image" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413":
+          {
+            description: Za duży plik,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/ApiError" } },
+              },
+          }
+        "415":
+          {
+            description: "Zły format, np. HEIC",
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/ApiError" } },
+              },
+          }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  # ---------- Sztab: uczestnicy ----------
+  /app/{eventId}/sztab/scan:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    post:
+      tags: [Sztab - uczestnicy]
+      operationId: scanParticipant
+      summary: Karta uczestnika po zeskanowaniu QR
+      description: "Uprawnienie: SCAN. Kody błędów: `invalid_qr` (podrobiony albo z innego eventu), `expired_qr`."
+      x-issue: T10
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/ScanQr" } },
+          }
+      responses:
+        "200":
+          description: Karta uczestnika
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/ParticipantCard" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /app/{eventId}/sztab/qr-key:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Sztab - uczestnicy]
+      operationId: getQrKey
+      summary: Klucz publiczny do sprawdzania QR bez zasięgu
+      description: "Uprawnienie: SCAN albo ATTENDANCE. Format klucza i kodu ustala #148."
+      x-issue: "T10, #148"
+      x-status: waiting
+      responses:
+        "200":
+          description: Klucz
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/QrKey" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/sztab/participants:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Sztab - uczestnicy]
+      operationId: getParticipants
+      summary: Lista uczestników z wyszukiwaniem
+      description: "Uprawnienie: VIEW_PARTICIPANTS."
+      x-issue: T10
+      parameters:
+        - {
+            name: page,
+            in: query,
+            schema: { type: integer, minimum: 1, default: 1 },
+          }
+        - {
+            name: take,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 10 },
+          }
+        - {
+            name: search,
+            in: query,
+            description: Szuka w mailu i atrybutach widocznych dla Sztabu,
+            schema: { type: string },
+          }
+      responses:
+        "200":
+          description: Strona wyników
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/ParticipantPage" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/sztab/participants/{participantUuid}:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+      - { $ref: "#/components/parameters/ParticipantUuid" }
+    get:
+      tags: [Sztab - uczestnicy]
+      operationId: getParticipant
+      summary: Karta wybranego uczestnika
+      description: "Uprawnienie: VIEW_PARTICIPANTS."
+      x-issue: T10
+      responses:
+        "200":
+          description: Karta uczestnika
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/ParticipantCard" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------- Sztab: obecność ----------
+  /app/{eventId}/sztab/attendance:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Sztab - obecność]
+      operationId: getAttendanceLists
+      summary: Listy obecności, od najnowszych
+      description: "Uprawnienie: ATTENDANCE."
+      x-issue: T22
+      responses:
+        "200":
+          description: Listy
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/AttendanceList" },
+                    },
+                },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Sztab - obecność]
+      operationId: createAttendanceList
+      summary: Nowa lista, np. na jeden odjazd autokaru
+      description: "Uprawnienie: ATTENDANCE."
+      x-issue: T22
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/CreateAttendanceList" } },
+          }
+      responses:
+        "201":
+          description: Utworzona lista
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/AttendanceList" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/sztab/attendance/{listId}:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+      - { $ref: "#/components/parameters/ListId" }
+    get:
+      tags: [Sztab - obecność]
+      operationId: getAttendanceList
+      summary: Lista z obecnymi i brakującymi
+      description: "Uprawnienie: ATTENDANCE."
+      x-issue: T22
+      responses:
+        "200":
+          description: Szczegóły listy
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/AttendanceDetails" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Sztab - obecność]
+      operationId: deleteAttendanceList
+      summary: Usunięcie listy
+      description: "Uprawnienie: ATTENDANCE."
+      x-issue: T22
+      responses:
+        "204": { description: Usunięto }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /app/{eventId}/sztab/attendance/{listId}/marks:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+      - { $ref: "#/components/parameters/ListId" }
+    post:
+      tags: [Sztab - obecność]
+      operationId: markAttendance
+      summary: Oznaczenie obecności, pojedynczo albo paczką po odzyskaniu zasięgu
+      description: "Uprawnienie: ATTENDANCE. Ponowne wysłanie tej samej paczki jest bezpieczne, a zły wpis nie odrzuca pozostałych."
+      x-issue: T22
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/MarkAttendance" } },
+          }
+      responses:
+        "200":
+          description: Wyniki w kolejności wysłania
+          content:
+            {
+              application/json:
+                {
+                  schema: { $ref: "#/components/schemas/MarkAttendanceResult" },
+                },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /app/{eventId}/sztab/attendance/{listId}/marks/{participantUuid}:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+      - { $ref: "#/components/parameters/ListId" }
+      - { $ref: "#/components/parameters/ParticipantUuid" }
+    delete:
+      tags: [Sztab - obecność]
+      operationId: unmarkAttendance
+      summary: Cofnięcie oznaczenia
+      description: "Uprawnienie: ATTENDANCE."
+      x-issue: T22
+      responses:
+        "204": { description: Cofnięto }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------- Sztab: ogłoszenia ----------
+  /app/{eventId}/sztab/announcements:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    post:
+      tags: [Sztab - ogłoszenia]
+      operationId: createAnnouncement
+      summary: Nadanie ogłoszenia z powiadomieniem push
+      description: "Uprawnienie: ANNOUNCE."
+      x-issue: T12
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/CreateAnnouncement" } },
+          }
+      responses:
+        "201":
+          description: Nadane ogłoszenie
+          content:
+            {
+              application/json:
+                {
+                  schema: { $ref: "#/components/schemas/CreatedAnnouncement" },
+                },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/sztab/announcements/{announcementId}:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+      - {
+          name: announcementId,
+          in: path,
+          required: true,
+          schema: { type: string, format: uuid },
+        }
+    patch:
+      tags: [Sztab - ogłoszenia]
+      operationId: updateAnnouncementVisibility
+      summary: Zmiana czasu wyświetlania, treści nie da się edytować
+      description: "Uprawnienie: ANNOUNCE."
+      x-issue: T12
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/UpdateAnnouncement" } },
+          }
+      responses:
+        "200":
+          description: Zmienione ogłoszenie
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/Announcement" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Sztab - ogłoszenia]
+      operationId: deleteAnnouncement
+      summary: Usunięcie ogłoszenia, wysłanego pusha nie cofa
+      description: "Uprawnienie: ANNOUNCE."
+      x-issue: T12
+      responses:
+        "204": { description: Usunięto }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------- Gry: akceptacja zdjęć ----------
+  /app/{eventId}/sztab/games/review:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Gry]
+      operationId: getGameReviewQueue
+      summary: Zdjęcia do akceptacji, wspólna kolejka wszystkich gier
+      description: "Uprawnienie: MANAGE_GAMES."
+      x-issue: T16
+      parameters:
+        - {
+            name: game,
+            in: query,
+            schema: { $ref: "#/components/schemas/GameKey" },
+          }
+        - {
+            name: status,
+            in: query,
+            schema: { $ref: "#/components/schemas/ReviewStatus" },
+          }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Before" }
+      responses:
+        "200":
+          description: Kolejka
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/ReviewFeed" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/sztab/games/review/{postId}:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+      - { $ref: "#/components/parameters/PostId" }
+    post:
+      tags: [Gry]
+      operationId: reviewGamePost
+      summary: Akceptacja albo odrzucenie zdjęcia
+      description: "Uprawnienie: MANAGE_GAMES. Zaakceptowane zdjęcie da się później odrzucić. Własnego nie można oceniać (403, `own_post`)."
+      x-issue: T16
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/ReviewDecision" } },
+          }
+      responses:
+        "200":
+          description: Oceniony post
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/ReviewPost" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------- Gra nocna ----------
+  /app/{eventId}/games/night_game:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Gra nocna]
+      operationId: getNightGame
+      summary: Mapka, drużyny, punkty i miejsca
+      description: Nie wymaga ustawionego profilu.
+      x-issue: T23
+      responses:
+        "200":
+          description: Stan gry
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/NightGame" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/sztab/games/night_game/points:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Gra nocna]
+      operationId: getNightGamePoints
+      summary: Wpisy punktowe, od najnowszych
+      description: "Uprawnienie: MANAGE_GAMES."
+      x-issue: T23
+      responses:
+        "200":
+          description: Wpisy
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/PointsEntry" },
+                    },
+                },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Gra nocna]
+      operationId: addNightGamePoints
+      summary: Przyznanie albo odjęcie punktów drużynie
+      description: "Uprawnienie: MANAGE_GAMES."
+      x-issue: T23
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/AddPoints" } },
+          }
+      responses:
+        "201":
+          description: Dodany wpis
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/PointsEntry" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/sztab/games/night_game/points/{entryId}:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+      - {
+          name: entryId,
+          in: path,
+          required: true,
+          schema: { type: string, format: uuid },
+        }
+    delete:
+      tags: [Gra nocna]
+      operationId: revertNightGamePoints
+      summary: Cofnięcie wpisu
+      description: "Uprawnienie: MANAGE_GAMES."
+      x-issue: T23
+      responses:
+        "204": { description: Cofnięto }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------- Konkurs ----------
+  /app/{eventId}/games/photo_contest:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Konkurs na zdjęcie]
+      operationId: getPhotoContest
+      summary: Zasady, moje zgłoszenia i zwycięzca
+      x-issue: T24
+      responses:
+        "200":
+          description: Konkurs
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/PhotoContest" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/games/photo_contest/posts:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Konkurs na zdjęcie]
+      operationId: getContestGallery
+      summary: Galeria zaakceptowanych zdjęć, od najnowszych
+      x-issue: T24
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Before" }
+      responses:
+        "200":
+          description: Galeria
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/GamePostFeed" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Konkurs na zdjęcie]
+      operationId: submitContestPhoto
+      summary: Zgłoszenie zdjęcia do konkursu
+      description: "Kody 409: `limit_reached`, `outside_window`."
+      x-issue: T24
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/CreateGamePost" } },
+          }
+      responses:
+        "201":
+          description: Zgłoszenie czekające na akceptację
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/OwnGamePost" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /app/{eventId}/games/photo_contest/posts/{postId}:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+      - { $ref: "#/components/parameters/PostId" }
+    delete:
+      tags: [Konkurs na zdjęcie]
+      operationId: withdrawContestPhoto
+      summary: Wycofanie własnego zdjęcia, tylko do końca konkursu
+      description: "Kod 409: `outside_window`."
+      x-issue: T24
+      responses:
+        "204": { description: Wycofano }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /app/{eventId}/sztab/games/photo_contest/winner:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    put:
+      tags: [Konkurs na zdjęcie]
+      operationId: setContestWinner
+      summary: Wybór zwycięzcy po zakończeniu konkursu
+      description: "Uprawnienie: MANAGE_GAMES. Wybór można zmienić. Własnego zdjęcia nie można wybrać (403, `own_post`). Kody 409: `contest_not_finished`, `post_not_accepted`."
+      x-issue: T24
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/SetWinner" } },
+          }
+      responses:
+        "200":
+          description: Zwycięskie zdjęcie
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/GamePost" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------- Mafia ----------
+  /app/{eventId}/games/mafia:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Mafia]
+      operationId: getMafia
+      summary: Stan gry, mój kod i mój cel
+      x-issue: T25
+      responses:
+        "200":
+          description: Stan gry
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/Mafia" } },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/games/mafia/me:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    post:
+      tags: [Mafia]
+      operationId: joinMafia
+      summary: Dołączenie, tylko przed startem
+      description: "Kod 409: `already_started`. Ponowne dołączenie niczego nie zmienia."
+      x-issue: T25
+      responses:
+        "204": { description: Dołączono }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [Mafia]
+      operationId: leaveMafia
+      summary: Wypisanie się, tylko przed startem
+      description: "Kod 409: `already_started`."
+      x-issue: T25
+      responses:
+        "204": { description: Wypisano }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /app/{eventId}/games/mafia/kills:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    post:
+      tags: [Mafia]
+      operationId: killMafiaTarget
+      summary: Zeskanowanie kodu celu
+      description: "Kody 409: `not_your_target`, `already_eliminated`, `not_running`."
+      x-issue: T25
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/MafiaKill" } },
+          }
+      responses:
+        "200":
+          description: Stan gry z nowym celem
+          content:
+            {
+              application/json:
+                { schema: { $ref: "#/components/schemas/Mafia" } },
+            }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /app/{eventId}/sztab/games/mafia/start:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    post:
+      tags: [Mafia]
+      operationId: startMafia
+      summary: Start gry, co najmniej 3 graczy
+      description: "Uprawnienie: MANAGE_GAMES. Kody 409: `not_enough_players`, `already_started`."
+      x-issue: T25
+      responses:
+        "204": { description: Wystartowano }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /app/{eventId}/sztab/games/mafia/players:
+    parameters: [{ $ref: "#/components/parameters/EventId" }]
+    get:
+      tags: [Mafia]
+      operationId: getMafiaPlayers
+      summary: Lista graczy dla prowadzącego
+      description: "Uprawnienie: MANAGE_GAMES."
+      x-issue: T25
+      responses:
+        "200":
+          description: Gracze
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/MafiaPlayerStatus" },
+                    },
+                },
+            }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /app/{eventId}/sztab/games/mafia/players/{profileUuid}:
+    parameters:
+      - { $ref: "#/components/parameters/EventId" }
+      - {
+          name: profileUuid,
+          in: path,
+          required: true,
+          schema: { type: string, format: uuid },
+        }
+    delete:
+      tags: [Mafia]
+      operationId: removeMafiaPlayer
+      summary: Usunięcie gracza, jego cel przejmuje polujący na niego
+      description: "Uprawnienie: MANAGE_GAMES."
+      x-issue: T25
+      responses:
+        "204": { description: Usunięto }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+components:
+  securitySchemes:
+    participant:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: access_token uczestnika
+
+  parameters:
+    EventId:
+      {
+        name: eventId,
+        in: path,
+        required: true,
+        description: "Uuid eventu, nie slug",
+        schema: { type: string, format: uuid },
+      }
+    ParticipantUuid:
+      {
+        name: participantUuid,
+        in: path,
+        required: true,
+        schema: { type: string, format: uuid },
+      }
+    ListId:
+      {
+        name: listId,
+        in: path,
+        required: true,
+        schema: { type: string, format: uuid },
+      }
+    PostId:
+      {
+        name: postId,
+        in: path,
+        required: true,
+        schema: { type: string, format: uuid },
+      }
+    Limit:
+      {
+        name: limit,
+        in: query,
+        schema: { type: integer, minimum: 1, maximum: 100, default: 20 },
+      }
+    Before:
+      {
+        name: before,
+        in: query,
+        description: "Uuid najstarszego elementu, który aplikacja już ma",
+        schema: { type: string, format: uuid },
+      }
+
+  responses:
+    BadRequest:
+      {
+        description: Błędne dane,
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/ApiError" } },
+          },
+      }
+    Unauthorized:
+      {
+        description: Brak albo nieważny token,
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/ApiError" } },
+          },
+      }
+    Forbidden:
+      description: |
+        Brak dostępu, przyczyna w `code`:
+        `no_event_access` (wrócić do listy eventów), `profile_required` (najpierw ustawić nazwę),
+        `feature_disabled` (gra wyłączona), `missing_permission` (brak uprawnienia Sztabu)
+      content:
+        {
+          application/json:
+            { schema: { $ref: "#/components/schemas/ApiError" } },
+        }
+    NotFound:
+      {
+        description: Nie znaleziono,
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/ApiError" } },
+          },
+      }
+    Conflict:
+      {
+        description: "Stan się zmienił albo akcja jest już niemożliwa, przyczyna w `code`",
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/ApiError" } },
+          },
+      }
+    TooManyRequests:
+      {
+        description: Przekroczony limit,
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/ApiError" } },
+          },
+      }
+
+  schemas:
+    ApiError:
+      type: object
+      required: [statusCode, message]
+      properties:
+        statusCode: { type: integer, example: 403 }
+        message:
+          description: Tablica przy błędach walidacji. Dla programisty, nie do pokazywania użytkownikowi
+          oneOf: [{ type: string }, { type: array, items: { type: string } }]
+          example: Profile required
+        error: { type: string, example: Forbidden }
+        code:
+          {
+            type: string,
+            description: "Obecne tam, gdzie aplikacja musi rozróżnić przyczynę",
+            example: profile_required,
+          }
+
+    # Logowanie
+    RequestCode:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email, example: ania@example.com }
+    RequestCodeResult:
+      type: object
+      required: [message]
+      properties:
+        message:
+          {
+            type: string,
+            example: "If this email is registered, a login code has been sent.",
+          }
+    VerifyCode:
+      type: object
+      required: [email, code]
+      properties:
+        email: { type: string, format: email, example: ania@example.com }
+        code: { type: string, pattern: "^[0-9]{6}$", example: "141927" }
+    RefreshToken:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string }
+    Tokens:
+      type: object
+      required: [access_token, refresh_token]
+      properties:
+        access_token: { type: string, description: Ważny ok. 60 minut }
+        refresh_token:
+          { type: string, description: Ważny 90 dni od ostatniego użycia }
+
+    # Wspólne
+    Image:
+      type: object
+      description: WebP. Adresy wygasają po godzinie, plik trzeba trzymać w cache po id
+      required: [id, url, thumbUrl]
+      properties:
+        id: { type: string, format: uuid }
+        url:
+          {
+            type: string,
+            format: uri,
+            description: Dłuższy bok ok. 1600 px,
+            example: "https://example.com/full.webp",
+          }
+        thumbUrl:
+          {
+            type: string,
+            format: uri,
+            description: Dłuższy bok ok. 400 px,
+            example: "https://example.com/thumb.webp",
+          }
+    AttributeType:
+      type: string
+      enum:
+        [
+          text,
+          textArea,
+          number,
+          file,
+          drawing,
+          select,
+          block,
+          date,
+          time,
+          datetime,
+          multiSelect,
+          email,
+          tel,
+          color,
+          checkbox,
+        ]
+    AttributeView:
+      type: object
+      required: [attributeUuid, name, type, value]
+      properties:
+        attributeUuid: { type: string, format: uuid }
+        name: { type: string, example: Numer telefonu }
+        type: { $ref: "#/components/schemas/AttributeType" }
+        value:
+          description: "multiSelect: lista opcji, block: lista uuidów bloków, file i drawing: adres ważny godzinę"
+          oneOf:
+            [
+              { type: string, nullable: true },
+              { type: number },
+              { type: boolean },
+              { type: array, items: { type: string } },
+            ]
+          example: "+48 600 100 200"
+        blockNames:
+          {
+            type: array,
+            items: { type: string },
+            description: Tylko dla typu block,
+          }
+
+    # Eventy
+    GameKey:
+      type: string
+      description: W lutym dojdą kolejne. Nieznany klucz trzeba pominąć, a nie traktować jako błąd
+      enum: [night_game, photo_contest, mafia]
+    AppEvent:
+      type: object
+      required:
+        [uuid, name, slug, startDate, endDate, location, photoUrl, accentColor]
+      properties:
+        uuid: { type: string, format: uuid }
+        name: { type: string, example: Obóz zimowy }
+        slug: { type: string, example: oboz-zimowy }
+        startDate: { type: string, format: date-time }
+        endDate: { type: string, format: date-time }
+        location: { type: string, nullable: true, example: Zieleniec }
+        photoUrl:
+          {
+            type: string,
+            format: uri,
+            nullable: true,
+            description: Adres ważny godzinę,
+          }
+        accentColor: { type: string, nullable: true, example: "#3366ff" }
+    AppEventDetails:
+      allOf:
+        - $ref: "#/components/schemas/AppEvent"
+        - type: object
+          required:
+            [description, organizerName, welcomeMessage, chatEnabled, games]
+          properties:
+            description: { type: string, nullable: true }
+            organizerName: { type: string, nullable: true }
+            welcomeMessage:
+              { type: string, nullable: true, example: Witaj na obozie! }
+            chatEnabled: { type: boolean }
+            games:
+              {
+                type: array,
+                description: Tylko włączone gry,
+                items: { $ref: "#/components/schemas/GameKey" },
+              }
+
+    # Profil
+    SztabPermission:
+      type: string
+      description: Uprawnienia są niezależne, jedno nie zawiera drugiego
+      enum: [SCAN, VIEW_PARTICIPANTS, ATTENDANCE, ANNOUNCE, MANAGE_GAMES]
+    Profile:
+      type: object
+      required: [uuid, displayName, bio, photo]
+      properties:
+        uuid: { type: string, format: uuid }
+        displayName: { type: string, example: Ania }
+        bio: { type: string, nullable: true }
+        photo:
+          {
+            type: object,
+            nullable: true,
+            allOf: [{ $ref: "#/components/schemas/Image" }],
+          }
+    UpdateProfile:
+      type: object
+      required: [displayName]
+      properties:
+        displayName: { type: string, minLength: 1, example: Ania }
+        bio: { type: string, nullable: true }
+        photoId:
+          {
+            type: string,
+            format: uuid,
+            nullable: true,
+            description: "Id z wgrania zdjęcia. null usuwa zdjęcie, brak pola zostawia obecne",
+          }
+    Me:
+      type: object
+      required: [participantUuid, email, profile, sztabPermissions]
+      properties:
+        participantUuid: { type: string, format: uuid }
+        email: { type: string, format: email }
+        profile:
+          {
+            type: object,
+            nullable: true,
+            description: "null, dopóki uczestnik go nie ustawi",
+            allOf: [{ $ref: "#/components/schemas/Profile" }],
+          }
+        sztabPermissions:
+          {
+            type: array,
+            description: Puste dla zwykłego uczestnika,
+            items: { $ref: "#/components/schemas/SztabPermission" },
+          }
+    ParticipantQr:
+      type: object
+      required: [qr, expiresAt]
+      properties:
+        qr: { type: string, description: Tekst do zakodowania w obrazku QR }
+        expiresAt:
+          {
+            type: string,
+            format: date-time,
+            description: 7 dni po końcu eventu,
+          }
+
+    # Informacje
+    ScheduleItem:
+      type: object
+      required:
+        [
+          uuid,
+          title,
+          startsAt,
+          endsAt,
+          description,
+          label,
+          photo,
+          placeName,
+          lat,
+          lng,
+        ]
+      properties:
+        uuid: { type: string, format: uuid }
+        title: { type: string, example: Kolacja }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time, nullable: true }
+        description: { type: string, nullable: true }
+        label:
+          {
+            type: string,
+            nullable: true,
+            description: Do filtrowania,
+            example: Jazda,
+          }
+        photo:
+          {
+            type: object,
+            nullable: true,
+            allOf: [{ $ref: "#/components/schemas/Image" }],
+          }
+        placeName: { type: string, nullable: true, example: Stołówka }
+        lat:
+          {
+            type: number,
+            nullable: true,
+            description: Pinezka na prawdziwej mapie,
+          }
+        lng: { type: number, nullable: true }
+    FaqItem:
+      type: object
+      required: [uuid, question, answer]
+      properties:
+        uuid: { type: string, format: uuid }
+        question: { type: string }
+        answer: { type: string }
+    SosContact:
+      type: object
+      required: [uuid, label, phone, description]
+      properties:
+        uuid: { type: string, format: uuid }
+        label: { type: string, example: Sztab na stoku }
+        phone: { type: string, example: "+48 600 100 200" }
+        description: { type: string, nullable: true }
+    EventMap:
+      type: object
+      required: [uuid, label, image]
+      properties:
+        uuid: { type: string, format: uuid }
+        label: { type: string, example: Mapka stoku }
+        image: { $ref: "#/components/schemas/Image" }
+    EventLink:
+      type: object
+      required: [uuid, url, type, label]
+      properties:
+        uuid: { type: string, format: uuid }
+        url: { type: string, format: uri }
+        type:
+          {
+            type: string,
+            enum: [general, policy],
+            description: policy to regulamin,
+          }
+        label: { type: string, nullable: true }
+
+    # Ogłoszenia
+    Announcement:
+      type: object
+      required: [uuid, title, body, author, createdAt, visibleUntil]
+      properties:
+        uuid: { type: string, format: uuid }
+        title: { type: string, example: Autokar rusza o 16:00 }
+        body: { type: string, description: "Zwykły tekst, nie HTML" }
+        author: { type: string, enum: [ORGANIZER, SZTAB] }
+        createdAt: { type: string, format: date-time }
+        visibleUntil:
+          {
+            type: string,
+            format: date-time,
+            nullable: true,
+            description: "Do kiedy kafelek wisi na stronie głównej, null = do usunięcia",
+          }
+    AnnouncementFeed:
+      type: object
+      required: [data, hasMore]
+      properties:
+        data:
+          { type: array, items: { $ref: "#/components/schemas/Announcement" } }
+        hasMore: { type: boolean }
+    CreateAnnouncement:
+      type: object
+      required: [title, body]
+      properties:
+        title:
+          {
+            type: string,
+            minLength: 1,
+            description: Idzie w powiadomieniu push,
+          }
+        body: { type: string }
+        visibleUntil:
+          {
+            type: string,
+            format: date-time,
+            nullable: true,
+            description: Musi być w przyszłości,
+          }
+    UpdateAnnouncement:
+      type: object
+      required: [visibleUntil]
+      properties:
+        visibleUntil:
+          {
+            type: string,
+            format: date-time,
+            nullable: true,
+            description: Obecna chwila chowa kafelek od razu,
+          }
+    CreatedAnnouncement:
+      allOf:
+        - $ref: "#/components/schemas/Announcement"
+        - type: object
+          required: [pushQueued]
+          properties:
+            pushQueued:
+              {
+                type: boolean,
+                description: "false = ogłoszenie jest, ale powiadomienie nie wyszło. Trzeba to pokazać nadawcy",
+              }
+
+    # Powiadomienia
+    RegisterDevice:
+      type: object
+      required: [transport, token]
+      properties:
+        transport: { type: string, enum: [fcm] }
+        token:
+          {
+            type: string,
+            description: "Token FCM, także na iOS (nie token APNs)",
+          }
+    Device:
+      type: object
+      required: [uuid]
+      properties:
+        uuid: { type: string, format: uuid }
+    NotificationSettings:
+      type: object
+      description: Ogłoszeń nie da się wyłączyć, więc ich tu nie ma
+      required: [schedule, games]
+      properties:
+        schedule:
+          {
+            type: boolean,
+            default: true,
+            description: Przypomnienia przed punktami harmonogramu,
+          }
+        games: { type: boolean, default: true }
+
+    # Sztab
+    ScanQr:
+      type: object
+      required: [qr]
+      properties:
+        qr: { type: string }
+    QrKey:
+      type: object
+      required: [algorithm, publicKey]
+      properties:
+        algorithm: { type: string, enum: [Ed25519] }
+        publicKey: { type: string }
+    ParticipantCard:
+      type: object
+      required: [participantUuid, email, attributes]
+      properties:
+        participantUuid: { type: string, format: uuid }
+        email: { type: string, format: email }
+        attributes:
+          {
+            type: array,
+            description: Tylko widoczne dla Sztabu,
+            items: { $ref: "#/components/schemas/AttributeView" },
+          }
+    PageMeta:
+      type: object
+      required: [page, take, itemCount, pageCount, hasPreviousPage, hasNextPage]
+      properties:
+        page: { type: integer, example: 1 }
+        take: { type: integer, example: 10 }
+        itemCount: { type: integer }
+        pageCount: { type: integer }
+        hasPreviousPage: { type: boolean }
+        hasNextPage: { type: boolean }
+    ParticipantPage:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          {
+            type: array,
+            items: { $ref: "#/components/schemas/ParticipantCard" },
+          }
+        meta: { $ref: "#/components/schemas/PageMeta" }
+
+    # Obecność
+    AttendanceFilter:
+      type: object
+      description: "Kto jest oczekiwany na liście, np. atrybut Autokar o wartości 1"
+      required: [attributeUuid, values]
+      properties:
+        attributeUuid: { type: string, format: uuid }
+        values:
+          {
+            type: array,
+            minItems: 1,
+            items: { type: string },
+            description: "Nazwy opcji, dla bloków uuidy, dla checkboxa true albo false",
+          }
+    CreateAttendanceList:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, example: "Autokar 1, powrót 16:00" }
+        filter:
+          {
+            description: Brak = wszyscy,
+            allOf: [{ $ref: "#/components/schemas/AttendanceFilter" }],
+          }
+    AttendanceList:
+      type: object
+      required: [uuid, name, createdAt, filter, expectedCount, presentCount]
+      properties:
+        uuid: { type: string, format: uuid }
+        name: { type: string, example: "Autokar 1, powrót 16:00" }
+        createdAt: { type: string, format: date-time }
+        filter:
+          {
+            type: object,
+            nullable: true,
+            allOf: [{ $ref: "#/components/schemas/AttendanceFilter" }],
+          }
+        expectedCount: { type: integer, example: 48 }
+        presentCount: { type: integer, example: 45 }
+    PresentParticipant:
+      allOf:
+        - $ref: "#/components/schemas/ParticipantCard"
+        - type: object
+          required: [markedAt, markedBy, method, outsideFilter]
+          properties:
+            markedAt: { type: string, format: date-time }
+            markedBy:
+              {
+                type: string,
+                description: "Kto oznaczył, nazwa do wyświetlenia",
+              }
+            method: { type: string, enum: [QR, MANUAL] }
+            outsideFilter:
+              {
+                type: boolean,
+                description: Oznaczony mimo że nie był oczekiwany,
+              }
+    AttendanceDetails:
+      allOf:
+        - $ref: "#/components/schemas/AttendanceList"
+        - type: object
+          required: [present, missing]
+          properties:
+            present:
+              {
+                type: array,
+                items: { $ref: "#/components/schemas/PresentParticipant" },
+              }
+            missing:
+              {
+                type: array,
+                items: { $ref: "#/components/schemas/ParticipantCard" },
+              }
+    MarkByQr:
+      type: object
+      required: [qr, scannedAt]
+      properties:
+        qr: { type: string }
+        scannedAt: { type: string, format: date-time }
+        force:
+          {
+            type: boolean,
+            default: false,
+            description: Oznacz mimo NOT_EXPECTED,
+          }
+    MarkByParticipant:
+      type: object
+      required: [participantUuid, scannedAt]
+      properties:
+        participantUuid: { type: string, format: uuid }
+        scannedAt:
+          {
+            type: string,
+            format: date-time,
+            description: Kiedy odhaczono na telefonie,
+          }
+        force:
+          {
+            type: boolean,
+            default: false,
+            description: Oznacz mimo NOT_EXPECTED,
+          }
+    MarkAttendance:
+      type: object
+      required: [marks]
+      properties:
+        marks:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            {
+              oneOf:
+                [
+                  { $ref: "#/components/schemas/MarkByQr" },
+                  { $ref: "#/components/schemas/MarkByParticipant" },
+                ],
+            }
+    MarkStatus:
+      type: string
+      description: |
+        MARKED - zapisano, ALREADY_MARKED - już był obecny,
+        NOT_EXPECTED - nie zapisano, np. zły autokar, INVALID_QR - zły kod
+      enum: [MARKED, ALREADY_MARKED, NOT_EXPECTED, INVALID_QR]
+    MarkResult:
+      type: object
+      required: [status]
+      properties:
+        status: { $ref: "#/components/schemas/MarkStatus" }
+        participant: { $ref: "#/components/schemas/ParticipantCard" }
+        markedAt: { type: string, format: date-time }
+        markedBy: { type: string }
+    MarkAttendanceResult:
+      type: object
+      required: [results]
+      properties:
+        results:
+          { type: array, items: { $ref: "#/components/schemas/MarkResult" } }
+
+    # Gry
+    Author:
+      type: object
+      required: [profileUuid, displayName]
+      properties:
+        profileUuid: { type: string, format: uuid }
+        displayName: { type: string, example: Ania }
+    ReviewStatus:
+      type: string
+      enum: [pending, accepted, rejected]
+    GamePost:
+      type: object
+      required: [uuid, author, photo, caption, createdAt]
+      properties:
+        uuid: { type: string, format: uuid }
+        author: { $ref: "#/components/schemas/Author" }
+        photo: { $ref: "#/components/schemas/Image" }
+        caption: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    OwnGamePost:
+      allOf:
+        - $ref: "#/components/schemas/GamePost"
+        - type: object
+          required: [status]
+          properties:
+            status: { $ref: "#/components/schemas/ReviewStatus" }
+    ReviewPost:
+      allOf:
+        - $ref: "#/components/schemas/OwnGamePost"
+        - type: object
+          required: [game]
+          properties:
+            game: { $ref: "#/components/schemas/GameKey" }
+    CreateGamePost:
+      type: object
+      required: [photoId]
+      properties:
+        photoId: { type: string, format: uuid }
+        caption: { type: string, nullable: true }
+    GamePostFeed:
+      type: object
+      required: [data, hasMore]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/GamePost" } }
+        hasMore: { type: boolean }
+    ReviewFeed:
+      type: object
+      required: [data, hasMore]
+      properties:
+        data:
+          { type: array, items: { $ref: "#/components/schemas/ReviewPost" } }
+        hasMore: { type: boolean }
+    ReviewDecision:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [accepted, rejected] }
+
+    # Gra nocna
+    Team:
+      type: object
+      required: [id, name, points, place]
+      properties:
+        id:
+          {
+            type: string,
+            description: "Nieprzezroczysty identyfikator, nie zawsze uuid",
+          }
+        name: { type: string, example: Czerwoni }
+        points: { type: integer, example: 120 }
+        place:
+          { type: integer, description: Remis = to samo miejsce, example: 1 }
+    NightGame:
+      type: object
+      required: [startsAt, endsAt, rules, map, myTeamId, teams]
+      properties:
+        startsAt: { type: string, format: date-time, nullable: true }
+        endsAt: { type: string, format: date-time, nullable: true }
+        rules: { type: string, nullable: true }
+        map:
+          {
+            type: object,
+            nullable: true,
+            description: "null przed startem, nawet gdy mapka jest już wgrana",
+            allOf: [{ $ref: "#/components/schemas/Image" }],
+          }
+        myTeamId:
+          {
+            type: string,
+            nullable: true,
+            description: null = nie jestem w żadnej drużynie,
+          }
+        teams:
+          {
+            type: array,
+            description: Po miejscach,
+            items: { $ref: "#/components/schemas/Team" },
+          }
+    AddPoints:
+      type: object
+      required: [teamId, points]
+      properties:
+        teamId: { type: string }
+        points: { type: integer, description: Ujemne odejmują, example: 10 }
+        note: { type: string, nullable: true }
+    PointsEntry:
+      type: object
+      required: [uuid, teamId, teamName, points, note, addedBy, createdAt]
+      properties:
+        uuid: { type: string, format: uuid }
+        teamId: { type: string }
+        teamName: { type: string, example: Czerwoni }
+        points: { type: integer, example: 10 }
+        note: { type: string, nullable: true }
+        addedBy: { type: string, description: Nazwa do wyświetlenia }
+        createdAt: { type: string, format: date-time }
+
+    # Konkurs
+    PhotoContest:
+      type: object
+      required:
+        [
+          topic,
+          description,
+          startsAt,
+          endsAt,
+          maxPhotosPerPerson,
+          myPosts,
+          winner,
+        ]
+      properties:
+        topic: { type: string, example: Najlepsze zdjęcie ze stoku }
+        description: { type: string, nullable: true }
+        startsAt: { type: string, format: date-time, nullable: true }
+        endsAt: { type: string, format: date-time, nullable: true }
+        maxPhotosPerPerson: { type: integer, example: 1 }
+        myPosts:
+          { type: array, items: { $ref: "#/components/schemas/OwnGamePost" } }
+        winner:
+          {
+            type: object,
+            nullable: true,
+            allOf: [{ $ref: "#/components/schemas/GamePost" }],
+          }
+    SetWinner:
+      type: object
+      required: [postUuid]
+      properties:
+        postUuid: { type: string, format: uuid }
+
+    # Mafia
+    MafiaPlayer:
+      type: object
+      required: [profileUuid, displayName, photo]
+      properties:
+        profileUuid: { type: string, format: uuid }
+        displayName: { type: string, example: Bartek }
+        photo:
+          {
+            type: object,
+            nullable: true,
+            allOf: [{ $ref: "#/components/schemas/Image" }],
+          }
+    MafiaRankingEntry:
+      allOf:
+        - $ref: "#/components/schemas/MafiaPlayer"
+        - type: object
+          required: [kills]
+          properties:
+            kills: { type: integer }
+    MafiaPlayerStatus:
+      allOf:
+        - $ref: "#/components/schemas/MafiaRankingEntry"
+        - type: object
+          required: [alive]
+          properties:
+            alive: { type: boolean }
+    MafiaMe:
+      type: object
+      required: [alive, kills, code]
+      properties:
+        alive: { type: boolean }
+        kills: { type: integer }
+        code:
+          {
+            type: string,
+            nullable: true,
+            description: "Mój kod do pokazania jako QR, null przed startem. To inny kod niż QR uczestnika",
+          }
+    Mafia:
+      type: object
+      required: [state, playerCount, aliveCount, me, target, winner, ranking]
+      properties:
+        state: { type: string, enum: [joining, running, finished] }
+        playerCount: { type: integer }
+        aliveCount: { type: integer }
+        me:
+          {
+            type: object,
+            nullable: true,
+            description: null = nie gram,
+            allOf: [{ $ref: "#/components/schemas/MafiaMe" }],
+          }
+        target:
+          {
+            type: object,
+            nullable: true,
+            description: "Tylko gdy żyję i gra trwa",
+            allOf: [{ $ref: "#/components/schemas/MafiaPlayer" }],
+          }
+        winner:
+          {
+            type: object,
+            nullable: true,
+            allOf: [{ $ref: "#/components/schemas/MafiaPlayer" }],
+          }
+        ranking:
+          {
+            type: array,
+            description: Puste do końca gry,
+            items: { $ref: "#/components/schemas/MafiaRankingEntry" },
+          }
+    MafiaKill:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string }

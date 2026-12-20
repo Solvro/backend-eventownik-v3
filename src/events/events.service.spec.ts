@@ -1,3 +1,7 @@
+import { AuditLogService } from "src/audit-log/audit-log.service";
+import type { AuditActor } from "src/audit-log/audit-log.types";
+import { LogTrigger } from "src/generated/prisma/client";
+
 import { ConflictException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { TestingModule } from "@nestjs/testing";
@@ -56,6 +60,15 @@ function dataArgument(mockFunction: unknown): Record<string, unknown> {
   return calls[0][0].data;
 }
 
+const ACTOR: AuditActor = {
+  type: LogTrigger.ADMIN,
+  uuid: "00000000-0000-4000-8000-0000000000aa",
+  name: "Test Admin",
+};
+
+const photoUrl = (eventUuid: string, key: string) =>
+  `https://api.test/api/v3/public/events/${eventUuid}/photo/${key}`;
+
 describe("EventsService", () => {
   let service: EventsService;
   let prisma: PrismaService;
@@ -79,21 +92,29 @@ describe("EventsService", () => {
   };
 
   const mockStorageService = {
-    getUrl: jest.fn(
-      (bucket: string, key: string) => `https://cdn.test/${bucket}/${key}`,
-    ),
+    getSignedUrl: jest.fn(),
     upload: jest.fn(),
     delete: jest.fn(),
   };
 
   const mockConfigService = {
-    getOrThrow: jest.fn(() => BUCKET),
+    getOrThrow: jest.fn((key: string) =>
+      key === "API_PUBLIC_URL" ? "https://api.test" : BUCKET,
+    ),
   };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         EventsService,
+        {
+          provide: AuditLogService,
+          useValue: {
+            record: jest.fn(),
+            fieldChanges: () => [],
+            listChange: () => [],
+          },
+        },
         {
           provide: PrismaService,
           useValue: mockPrismaService,
@@ -131,7 +152,14 @@ describe("EventsService", () => {
       } as unknown as EventListingDto;
 
       const mockCount = 1;
-      const mockEvents = [{ id: 1, name: "Test Event", createdAt: new Date() }];
+      const mockEvents = [
+        {
+          id: 1,
+          name: "Test Event",
+          createdAt: new Date(),
+          _count: { participants: 3 },
+        },
+      ];
       const mockAdmin = {
         id: 1,
         type: OrganizerType.organizer,
@@ -156,10 +184,17 @@ describe("EventsService", () => {
         skip: 0,
         take: 10,
         orderBy: [{ createdAt: "desc" }],
-        include: { links: true },
+        include: {
+          links: true,
+          _count: { select: { participants: true } },
+        },
       });
       expect(result.data).toEqual(
-        mockEvents.map((event) => ({ ...event, photoUrl: null })),
+        mockEvents.map(({ _count, ...event }) => ({
+          ...event,
+          photoUrl: null,
+          registeredParticipantCount: _count.participants,
+        })),
       );
       expect(result.meta.itemCount).toBe(mockCount);
     });
@@ -257,6 +292,7 @@ describe("EventsService", () => {
         id: 1,
         name: "Verified Event",
         verifiedAt: new Date(),
+        _count: { participants: 7 },
       };
 
       const mockCount = 1;
@@ -286,11 +322,18 @@ describe("EventsService", () => {
           skip: 0,
           take: 10,
           orderBy: [{ createdAt: "desc" }],
-          include: { links: true },
+          include: {
+            links: true,
+            _count: { select: { participants: true } },
+          },
         }),
       );
       expect(result.data).toEqual(
-        mockEvents.map((event) => ({ ...event, photoUrl: null })),
+        mockEvents.map(({ _count, ...event }) => ({
+          ...event,
+          photoUrl: null,
+          registeredParticipantCount: _count.participants,
+        })),
       );
       expect(result.meta.itemCount).toBe(mockCount);
     });
@@ -299,7 +342,12 @@ describe("EventsService", () => {
   describe("findOne", () => {
     it("should return event by UUID", async () => {
       const eventId = "123e4567-e89b-12d3-a456-426614174000";
-      const mockEvent = { uuid: eventId, name: "Test Event", photoKey: null };
+      const mockEvent = {
+        uuid: eventId,
+        name: "Test Event",
+        photoKey: null,
+        _count: { participants: 5 },
+      };
 
       (prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent);
 
@@ -308,11 +356,15 @@ describe("EventsService", () => {
         uuid: eventId,
         name: "Test Event",
         photoUrl: null,
+        registeredParticipantCount: 5,
       });
 
       expect(mockPrismaService.event.findUnique).toHaveBeenCalledWith({
         where: { uuid: eventId },
-        include: { links: true },
+        include: {
+          links: true,
+          _count: { select: { participants: true } },
+        },
       });
     });
 
@@ -322,17 +374,14 @@ describe("EventsService", () => {
         uuid: eventId,
         name: "Test Event",
         photoKey: "photo-123.png",
+        _count: { participants: 0 },
       };
 
       (prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent);
 
       const result = await service.findOne(eventId);
 
-      expect(mockStorageService.getUrl).toHaveBeenCalledWith(
-        BUCKET,
-        "photo-123.png",
-      );
-      expect(result.photoUrl).toBe(`https://cdn.test/${BUCKET}/photo-123.png`);
+      expect(result.photoUrl).toBe(photoUrl(eventId, "photo-123.png"));
       expect(result).not.toHaveProperty("photoKey");
     });
 
@@ -347,7 +396,10 @@ describe("EventsService", () => {
 
       expect(mockPrismaService.event.findUnique).toHaveBeenCalledWith({
         where: { uuid: eventId },
-        include: { links: true },
+        include: {
+          links: true,
+          _count: { select: { participants: true } },
+        },
       });
     });
   });
@@ -362,6 +414,8 @@ describe("EventsService", () => {
         isVerified: true,
         slug: "elo-zelo",
         photoKey: null,
+        registerForm: null,
+        _count: { participants: 2 },
       };
 
       (prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent);
@@ -373,7 +427,9 @@ describe("EventsService", () => {
         isPublic: true,
         isVerified: true,
         slug: "elo-zelo",
+        registerForm: null,
         photoUrl: null,
+        registeredParticipantCount: 2,
       });
 
       expect(mockPrismaService.event.findUnique).toHaveBeenCalledWith({
@@ -388,6 +444,7 @@ describe("EventsService", () => {
               formDefinitions: { include: { attribute: true } },
             },
           },
+          _count: { select: { participants: true } },
         },
       });
     });
@@ -413,6 +470,7 @@ describe("EventsService", () => {
               formDefinitions: { include: { attribute: true } },
             },
           },
+          _count: { select: { participants: true } },
         },
       });
     });
@@ -441,6 +499,7 @@ describe("EventsService", () => {
         undefined,
         "admin-uuid",
         OrganizerType.superadmin,
+        ACTOR,
       );
 
       const createData = dataArgument(mockPrismaService.event.create);
@@ -471,6 +530,7 @@ describe("EventsService", () => {
         undefined,
         "admin-uuid",
         OrganizerType.organizer,
+        ACTOR,
       );
 
       const createData = dataArgument(mockPrismaService.event.create);
@@ -495,15 +555,14 @@ describe("EventsService", () => {
         photo,
         "admin-uuid",
         OrganizerType.superadmin,
+        ACTOR,
       );
 
       expect(mockStorageService.upload).toHaveBeenCalledWith(BUCKET, photo);
       expect(dataArgument(mockPrismaService.event.create).photoKey).toBe(
         "uploaded-key.png",
       );
-      expect(result.photoUrl).toBe(
-        `https://cdn.test/${BUCKET}/uploaded-key.png`,
-      );
+      expect(result.photoUrl).toBe(photoUrl(result.uuid, "uploaded-key.png"));
     });
 
     it("should delete uploaded photo if creation fails", async () => {
@@ -516,7 +575,13 @@ describe("EventsService", () => {
       );
 
       await expect(
-        service.create(eventDto, photo, "admin-uuid", OrganizerType.superadmin),
+        service.create(
+          eventDto,
+          photo,
+          "admin-uuid",
+          OrganizerType.superadmin,
+          ACTOR,
+        ),
       ).rejects.toThrow("db down");
 
       expect(mockStorageService.delete).toHaveBeenCalledWith(
@@ -539,6 +604,7 @@ describe("EventsService", () => {
           undefined,
           "admin-uuid",
           OrganizerType.superadmin,
+          ACTOR,
         ),
       ).rejects.toThrow(ConflictException);
     });
@@ -554,6 +620,10 @@ describe("EventsService", () => {
         photoKey: null,
       });
 
+      (prisma.event.findUnique as jest.Mock).mockResolvedValue({
+        uuid: eventUuid,
+        photoKey: null,
+      });
       (prisma.event.update as jest.Mock).mockResolvedValue(updatedEvent);
 
       const result = await service.update(
@@ -561,6 +631,7 @@ describe("EventsService", () => {
         eventDto,
         undefined,
         OrganizerType.superadmin,
+        ACTOR,
       );
 
       const { photoKey: _photoKey, ...updatedWithoutKey } = updatedEvent;
@@ -588,6 +659,7 @@ describe("EventsService", () => {
         eventDto,
         photo,
         OrganizerType.superadmin,
+        ACTOR,
       );
 
       expect(dataArgument(mockPrismaService.event.update).photoKey).toBe(
@@ -597,7 +669,7 @@ describe("EventsService", () => {
         BUCKET,
         "old-key.png",
       );
-      expect(result.photoUrl).toBe(`https://cdn.test/${BUCKET}/new-key.png`);
+      expect(result.photoUrl).toBe(photoUrl(eventUuid, "new-key.png"));
     });
 
     it("should remove photo when photoUrl is null", async () => {
@@ -615,6 +687,7 @@ describe("EventsService", () => {
         eventDto,
         undefined,
         OrganizerType.superadmin,
+        ACTOR,
       );
 
       expect(dataArgument(mockPrismaService.event.update).photoKey).toBeNull();
@@ -637,6 +710,7 @@ describe("EventsService", () => {
         eventDto,
         undefined,
         OrganizerType.organizer,
+        ACTOR,
       );
 
       const updateData = dataArgument(mockPrismaService.event.update);
@@ -658,6 +732,7 @@ describe("EventsService", () => {
           eventDto,
           undefined,
           OrganizerType.superadmin,
+          ACTOR,
         ),
       ).rejects.toThrow(`Event with UUID ${eventUuid} not found`);
     });

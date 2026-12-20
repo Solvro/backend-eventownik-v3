@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
+import { AuditLogService } from "src/audit-log/audit-log.service";
+import type { AuditActor } from "src/audit-log/audit-log.types";
 import { AttributeChangedEvent } from "src/common/events/attribute-changed.event";
 import { ATTRIBUTE_CHANGED_EVENT } from "src/common/events/event-names.constants";
-import { Prisma } from "src/generated/prisma/client";
+import { LogTrigger, Prisma } from "src/generated/prisma/client";
 import { PrismaService } from "src/prisma/prisma.service";
 
 import {
@@ -19,6 +21,12 @@ import type { ParticipantCreateDto } from "./dto/participant-create.dto";
 import type { ParticipantListingDto } from "./dto/participant-listing.dto";
 import type { ParticipantUpdateDto } from "./dto/participant-update.dto";
 import { ParticipantsService } from "./participants.service";
+
+const ACTOR: AuditActor = {
+  type: LogTrigger.ADMIN,
+  uuid: "00000000-0000-4000-8000-0000000000aa",
+  name: "Test Admin",
+};
 
 describe("ParticipantsService", () => {
   let service: ParticipantsService;
@@ -56,12 +64,25 @@ describe("ParticipantsService", () => {
     $transaction: jest.fn(),
   };
 
+  const mockAuditLogService = {
+    record: jest.fn(),
+    recordMany: jest.fn(),
+    fieldChanges: jest.fn().mockReturnValue([]),
+    attributeValueChanges: jest.fn().mockResolvedValue([]),
+    attributeValueChangesByInput: jest
+      .fn()
+      .mockImplementation((_tx: unknown, inputs: unknown[]) =>
+        inputs.map(() => null),
+      ),
+  };
+
   const mockStorageService = {
     upload: jest.fn(),
     delete: jest.fn(),
-    getUrl: jest.fn(
-      (bucket: string, key: string) =>
-        `https://cdn.example.com/${bucket}/${key}`,
+    getSignedUrl: jest.fn(
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async (bucket: string, key: string) =>
+        `https://cdn.example.com/${bucket}/${key}?signed=1`,
     ),
     extractKey: jest.fn((_bucket: string, value: string) => value),
   };
@@ -86,6 +107,7 @@ describe("ParticipantsService", () => {
           provide: EventEmitter2,
           useValue: { emit: jest.fn() },
         },
+        { provide: AuditLogService, useValue: mockAuditLogService },
       ],
     }).compile();
 
@@ -94,6 +116,7 @@ describe("ParticipantsService", () => {
     storageService = module.get<StorageService>(StorageService);
     eventEmitter = module.get<EventEmitter2>(EventEmitter2);
     jest.clearAllMocks();
+    mockPrismaService.participant.findMany.mockResolvedValue([]);
 
     // Default transaction mock to just execute the callback
     (prisma.$transaction as jest.Mock).mockImplementation((argument) => {
@@ -139,7 +162,7 @@ describe("ParticipantsService", () => {
       };
       mockPrismaService.participant.create.mockResolvedValue(prismaParticipant);
 
-      const result = await service.create(eventUuid, createDto);
+      const result = await service.create(eventUuid, createDto, ACTOR);
 
       expect(result.uuid).toBe("part-123");
       expect(result.attributes[0].name).toBe("Attr 1");
@@ -159,7 +182,7 @@ describe("ParticipantsService", () => {
     it("should throw NotFoundException if event does not exist", async () => {
       mockPrismaService.event.findUnique.mockResolvedValue(null);
 
-      await expect(service.create(eventUuid, createDto)).rejects.toThrow(
+      await expect(service.create(eventUuid, createDto, ACTOR)).rejects.toThrow(
         NotFoundException,
       );
     });
@@ -180,7 +203,7 @@ describe("ParticipantsService", () => {
 
       mockPrismaService.participant.create.mockRejectedValue(error);
 
-      await expect(service.create(eventUuid, createDto)).rejects.toThrow(
+      await expect(service.create(eventUuid, createDto, ACTOR)).rejects.toThrow(
         ConflictException,
       );
     });
@@ -217,6 +240,77 @@ describe("ParticipantsService", () => {
       expect(result.attributes[0].name).toBe("Attr 1");
       expect(mockPrismaService.participant.create).toHaveBeenCalled();
     });
+
+    it.each([
+      [true, new Date("2026-10-01T10:00:00.000Z")],
+      [false, null],
+    ])(
+      "should create the consent row with the event's dataRecipients snapshot when termsAccepted is %s",
+      async (termsAccepted, expectedTermsAcceptedAt) => {
+        const givenAt = new Date("2026-10-01T10:00:00.000Z");
+        mockPrismaService.event.findUnique.mockResolvedValue({
+          uuid: eventUuid,
+          dataRecipients: "Shared with Example Sp. z o.o.",
+        });
+        mockPrismaService.attribute.findMany.mockResolvedValue([
+          { uuid: "attr-1", type: "text" },
+        ]);
+        mockPrismaService.participant.create.mockResolvedValue({
+          uuid: "part-int",
+          email,
+          createdAt: new Date(),
+          attributes: [],
+        });
+
+        await service.register(eventUuid, email, attributes, {
+          consent: {
+            givenAt,
+            termsAccepted,
+            ip: "203.0.113.5",
+            userAgent: null,
+          },
+        });
+
+        expect(mockPrismaService.participant.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              consent: {
+                create: {
+                  gdprConsentedAt: givenAt,
+                  termsAcceptedAt: expectedTermsAcceptedAt,
+                  ip: "203.0.113.5",
+                  userAgent: null,
+                  dataRecipientsSnapshot: "Shared with Example Sp. z o.o.",
+                },
+              },
+            }) as unknown,
+          }),
+        );
+      },
+    );
+
+    it("should not create a consent row when no consent is passed", async () => {
+      mockPrismaService.event.findUnique.mockResolvedValue({ uuid: eventUuid });
+      mockPrismaService.attribute.findMany.mockResolvedValue([
+        { uuid: "attr-1", type: "text" },
+      ]);
+      mockPrismaService.participant.create.mockResolvedValue({
+        uuid: "part-int",
+        email,
+        createdAt: new Date(),
+        attributes: [],
+      });
+
+      await service.register(eventUuid, email, attributes);
+
+      expect(mockPrismaService.participant.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.not.objectContaining({
+            consent: expect.anything() as unknown,
+          }) as unknown,
+        }),
+      );
+    });
   });
 
   describe("update", () => {
@@ -246,6 +340,7 @@ describe("ParticipantsService", () => {
         eventUuid,
         participantUuid,
         updateDto,
+        { actor: ACTOR },
       );
 
       expect(result.email).toBe("updated@example.com");
@@ -272,7 +367,7 @@ describe("ParticipantsService", () => {
       });
 
       await expect(
-        service.update(eventUuid, participantUuid, updateDto),
+        service.update(eventUuid, participantUuid, updateDto, { actor: ACTOR }),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -287,12 +382,16 @@ describe("ParticipantsService", () => {
       mockPrismaService.attribute.findMany.mockResolvedValue([fileAttribute]);
 
       await expect(
-        service.create(eventUuid, {
-          email: "test@example.com",
-          participantAttributes: [
-            { attributeUuid: "attr-file", value: "some-key.png" },
-          ],
-        }),
+        service.create(
+          eventUuid,
+          {
+            email: "test@example.com",
+            participantAttributes: [
+              { attributeUuid: "attr-file", value: "some-key.png" },
+            ],
+          },
+          ACTOR,
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -312,11 +411,16 @@ describe("ParticipantsService", () => {
         attributes: [],
       });
 
-      await service.update(eventUuid, participantUuid, {
-        participantAttributes: [
-          { attributeUuid: "attr-file", value: "old-key.png" },
-        ],
-      });
+      await service.update(
+        eventUuid,
+        participantUuid,
+        {
+          participantAttributes: [
+            { attributeUuid: "attr-file", value: "old-key.png" },
+          ],
+        },
+        { actor: ACTOR },
+      );
 
       expect(mockPrismaService.participant.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -341,11 +445,16 @@ describe("ParticipantsService", () => {
       ]);
 
       await expect(
-        service.update(eventUuid, participantUuid, {
-          participantAttributes: [
-            { attributeUuid: "attr-file", value: "different-key.png" },
-          ],
-        }),
+        service.update(
+          eventUuid,
+          participantUuid,
+          {
+            participantAttributes: [
+              { attributeUuid: "attr-file", value: "different-key.png" },
+            ],
+          },
+          { actor: ACTOR },
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -378,14 +487,19 @@ describe("ParticipantsService", () => {
       // The frontend resubmits exactly what a GET returned: the already
       // (singly) corrupted stored value with the resolved URL applied on
       // top of it once more.
-      await service.update(eventUuid, participantUuid, {
-        participantAttributes: [
-          {
-            attributeUuid: "attr-file",
-            value: `${prefix}${prefix}old-key.png`,
-          },
-        ],
-      });
+      await service.update(
+        eventUuid,
+        participantUuid,
+        {
+          participantAttributes: [
+            {
+              attributeUuid: "attr-file",
+              value: `${prefix}${prefix}old-key.png`,
+            },
+          ],
+        },
+        { actor: ACTOR },
+      );
 
       expect(mockPrismaService.participant.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -416,9 +530,14 @@ describe("ParticipantsService", () => {
         attributes: [],
       });
 
-      await service.update(eventUuid, participantUuid, {
-        participantAttributes: [{ attributeUuid: "attr-file", value: "" }],
-      });
+      await service.update(
+        eventUuid,
+        participantUuid,
+        {
+          participantAttributes: [{ attributeUuid: "attr-file", value: "" }],
+        },
+        { actor: ACTOR },
+      );
 
       expect(mockPrismaService.participant.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -452,7 +571,7 @@ describe("ParticipantsService", () => {
             { attributeUuid: "attr-file", value: "brand-new-key.png" },
           ],
         },
-        { trustedFileValues: true },
+        { trustedFileValues: true, actor: ACTOR },
       );
 
       expect(mockPrismaService.participant.update).toHaveBeenCalledWith(
@@ -477,9 +596,13 @@ describe("ParticipantsService", () => {
       mockPrismaService.participant.count.mockResolvedValue(1);
 
       await expect(
-        service.bulkUpdateAttributes(eventUuid, "attr-file", "new-key.png", [
-          "p-1",
-        ]),
+        service.bulkUpdateAttributes(
+          eventUuid,
+          "attr-file",
+          "new-key.png",
+          ["p-1"],
+          ACTOR,
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -492,9 +615,13 @@ describe("ParticipantsService", () => {
       mockPrismaService.participant.count.mockResolvedValue(1);
       mockPrismaService.attribute.findMany.mockResolvedValue([fileAttribute]);
 
-      await service.bulkUpdateAttributes(eventUuid, "attr-file", undefined, [
-        "p-1",
-      ]);
+      await service.bulkUpdateAttributes(
+        eventUuid,
+        "attr-file",
+        undefined,
+        ["p-1"],
+        ACTOR,
+      );
 
       expect(
         mockPrismaService.participantAttribute.createMany,
@@ -614,7 +741,7 @@ describe("ParticipantsService", () => {
       const result = await service.findOne("event-123", "part-123");
 
       expect(result.attributes[0].value).toBe(
-        "https://cdn.example.com/test-bucket/drawing-key.png",
+        "https://cdn.example.com/test-bucket/drawing-key.png?signed=1",
       );
     });
   });
@@ -641,7 +768,7 @@ describe("ParticipantsService", () => {
       const result = await service.findOnePublic("event-123", "part-123", []);
 
       expect(result.attributes[0].value).toBe(
-        "https://cdn.example.com/test-bucket/resume.pdf",
+        "https://cdn.example.com/test-bucket/resume.pdf?signed=1",
       );
       expect(result.attributes[1].value).toBe("hello");
     });
@@ -665,7 +792,7 @@ describe("ParticipantsService", () => {
         attributes: [],
       });
 
-      await service.remove(eventUuid, participantUuid);
+      await service.remove(eventUuid, participantUuid, ACTOR);
 
       expect(mockPrismaService.participant.delete).toHaveBeenCalledWith({
         where: { uuid: participantUuid },
@@ -674,7 +801,9 @@ describe("ParticipantsService", () => {
 
     it("should throw error if participant to unregister not found", async () => {
       mockPrismaService.participant.findFirst.mockResolvedValue(null);
-      await expect(service.remove("e", "p")).rejects.toThrow(NotFoundException);
+      await expect(service.remove("e", "p", ACTOR)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 
@@ -687,8 +816,9 @@ describe("ParticipantsService", () => {
         { uuid: "p-1", attributes: [] },
         { uuid: "p-2", attributes: [] },
       ]);
+      mockPrismaService.participant.deleteMany.mockResolvedValue({ count: 2 });
 
-      await service.removeMany(eventUuid, ids);
+      await service.removeMany(eventUuid, ids, ACTOR);
 
       expect(mockPrismaService.participant.deleteMany).toHaveBeenCalledWith({
         where: {
@@ -696,6 +826,18 @@ describe("ParticipantsService", () => {
           eventUuid,
         },
       });
+    });
+
+    it("should fail when the deleted count differs from the participants read", async () => {
+      mockPrismaService.participant.findMany.mockResolvedValue([
+        { uuid: "p-1", attributes: [] },
+        { uuid: "p-2", attributes: [] },
+      ]);
+      mockPrismaService.participant.deleteMany.mockResolvedValue({ count: 1 });
+
+      await expect(
+        service.removeMany("event-123", ["p-1", "p-2"], ACTOR),
+      ).rejects.toThrow(ConflictException);
     });
   });
 
@@ -711,9 +853,13 @@ describe("ParticipantsService", () => {
       });
 
       await expect(
-        service.bulkUpdateAttributes(eventUuid, attributeUuid, "value", [
-          "p-1",
-        ]),
+        service.bulkUpdateAttributes(
+          eventUuid,
+          attributeUuid,
+          "value",
+          ["p-1"],
+          ACTOR,
+        ),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -726,10 +872,13 @@ describe("ParticipantsService", () => {
       mockPrismaService.participant.count.mockResolvedValue(1);
 
       await expect(
-        service.bulkUpdateAttributes(eventUuid, attributeUuid, "value", [
-          "p-1",
-          "p-2",
-        ]),
+        service.bulkUpdateAttributes(
+          eventUuid,
+          attributeUuid,
+          "value",
+          ["p-1", "p-2"],
+          ACTOR,
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -744,10 +893,13 @@ describe("ParticipantsService", () => {
         { uuid: attributeUuid, type: "text", config: null },
       ]);
 
-      await service.bulkUpdateAttributes(eventUuid, attributeUuid, "new-val", [
-        "p-1",
-        "p-2",
-      ]);
+      await service.bulkUpdateAttributes(
+        eventUuid,
+        attributeUuid,
+        "new-val",
+        ["p-1", "p-2"],
+        ACTOR,
+      );
 
       expect(
         mockPrismaService.participantAttribute.deleteMany,
@@ -787,9 +939,13 @@ describe("ParticipantsService", () => {
         { uuid: attributeUuid, type: "text", config: null },
       ]);
 
-      await service.bulkUpdateAttributes(eventUuid, attributeUuid, undefined, [
-        "p-1",
-      ]);
+      await service.bulkUpdateAttributes(
+        eventUuid,
+        attributeUuid,
+        undefined,
+        ["p-1"],
+        ACTOR,
+      );
 
       expect(
         mockPrismaService.participantAttribute.createMany,
@@ -817,11 +973,13 @@ describe("ParticipantsService", () => {
         { value: null },
       ]);
 
-      await service.bulkUpdateAttributes(eventUuid, attributeUuid, undefined, [
-        "p-1",
-        "p-2",
-        "p-3",
-      ]);
+      await service.bulkUpdateAttributes(
+        eventUuid,
+        attributeUuid,
+        undefined,
+        ["p-1", "p-2", "p-3"],
+        ACTOR,
+      );
 
       // eslint-disable-next-line @typescript-eslint/unbound-method
       expect(storageService.delete as jest.Mock).toHaveBeenCalledTimes(2);

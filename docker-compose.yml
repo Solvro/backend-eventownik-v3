@@ -41,16 +41,6 @@ services:
       - garage_meta:/var/lib/garage/meta
       - garage_data:/var/lib/garage/data
 
-  garage-public:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    depends_on:
-      - garage
-    ports:
-      - "9002:9002"
-    volumes:
-      - ./garage/Caddyfile:/etc/caddy/Caddyfile:ro
-
 volumes:
   postgres_data:
   postgres_test_data:

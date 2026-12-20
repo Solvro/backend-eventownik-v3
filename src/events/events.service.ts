@@ -1,6 +1,13 @@
+import {
+  AuditAction,
+  AuditEntityType,
+} from "src/audit-log/audit-log.constants";
+import { AuditLogService } from "src/audit-log/audit-log.service";
+import type { AuditActor } from "src/audit-log/audit-log.types";
 import { PageMetaDto } from "src/common/dto/page-meta.dto";
 import { PageDto } from "src/common/dto/page.dto";
 import { parseSortInput } from "src/common/utils/prisma.utility";
+import { isFormCurrentlyOpen } from "src/forms/utils/is-form-currently-open";
 import type { Event as EventModel } from "src/generated/prisma/client";
 import { Prisma } from "src/generated/prisma/client";
 import { OrganizerType } from "src/generated/prisma/enums";
@@ -17,21 +24,47 @@ import { ConfigService } from "@nestjs/config";
 import { EventCreateDto } from "./dto/event-create.dto";
 import { EventListingDto } from "./dto/event-listing.dto";
 import { EventUpdateDto } from "./dto/event-update.dto";
+import { EventWithParticipantCount } from "./dto/event-with-participant-count.dto";
 import { Event } from "./entities/event.entity";
+import { buildEventPhotoUrl } from "./utils/event-photo-url";
+
+const AUDITED_EVENT_FIELDS = [
+  "name",
+  "slug",
+  "startDate",
+  "endDate",
+  "location",
+  "description",
+  "organizerName",
+  "contactEmail",
+  "primaryColor",
+  "participantsLimit",
+  "dataRecipients",
+  "isPublic",
+  "isVerified",
+  "isFeatured",
+] as const;
+
+const OPAQUE_EVENT_FIELDS = ["photoKey"];
+
+type EventWithLinks = Prisma.EventGetPayload<{ include: { links: true } }>;
 
 @Injectable()
 export class EventsService {
   private readonly bucket: string;
+  private readonly apiPublicUrl: string;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly storageService: StorageService,
+    private readonly auditLog: AuditLogService,
     configService: ConfigService,
   ) {
     this.bucket = configService.getOrThrow<string>("S3_BUCKET_EVENTS");
+    this.apiPublicUrl = configService.getOrThrow<string>("API_PUBLIC_URL");
   }
 
-  private resolvePhotoUrl<T extends { photoKey: string | null }>(
+  private resolvePhotoUrl<T extends { uuid: string; photoKey: string | null }>(
     event: T,
   ): Omit<T, "photoKey"> & { photoUrl: string | null } {
     const { photoKey, ...rest } = event;
@@ -40,8 +73,75 @@ export class EventsService {
       photoUrl:
         photoKey == null
           ? null
-          : this.storageService.getUrl(this.bucket, photoKey),
+          : buildEventPhotoUrl(this.apiPublicUrl, event.uuid, photoKey),
     };
+  }
+
+  async getPhotoDownloadUrl(
+    eventUuid: string,
+    photoKey: string,
+  ): Promise<string> {
+    const event = await this.prisma.event.findUnique({
+      where: { uuid: eventUuid },
+      select: { photoKey: true },
+    });
+
+    if (event?.photoKey == null || event.photoKey !== photoKey) {
+      throw new NotFoundException("Event photo not found");
+    }
+
+    return this.storageService.getSignedUrl(this.bucket, photoKey);
+  }
+
+  private async recordEventAudit(
+    tx: Prisma.TransactionClient,
+    actor: AuditActor,
+    change: {
+      action: typeof AuditAction.EventCreated | typeof AuditAction.EventUpdated;
+      before: EventWithLinks | null;
+      after: EventWithLinks;
+    },
+  ) {
+    const toLinks = (event: EventWithLinks | null) =>
+      (event?.links ?? []).map((link) => ({
+        type: link.type,
+        url: link.url,
+        label: link.label,
+      }));
+
+    const changes = [
+      ...this.auditLog.fieldChanges(
+        change.before,
+        change.after,
+        AUDITED_EVENT_FIELDS,
+        OPAQUE_EVENT_FIELDS,
+      ),
+      ...this.auditLog.listChange(
+        "links",
+        toLinks(change.before),
+        toLinks(change.after),
+      ),
+    ];
+    if (changes.length === 0) {
+      return;
+    }
+
+    await this.auditLog.record(tx, {
+      eventUuid: change.after.uuid,
+      action: change.action,
+      actor,
+      entityType: AuditEntityType.Event,
+      entityUuid: change.after.uuid,
+      entityLabel: change.after.name,
+      changes,
+    });
+  }
+
+  private withParticipantCount<T extends { _count: { participants: number } }>(
+    event: T,
+  ): Omit<T, "_count"> & { registeredParticipantCount: number } {
+    const { _count, ...rest } = event;
+    return { ...rest, registeredParticipantCount: _count.participants };
   }
 
   private superadminData(
@@ -72,7 +172,7 @@ export class EventsService {
   private async findPage(
     query: EventListingDto,
     baseWhere: Prisma.EventWhereInput,
-  ): Promise<PageDto<Event>> {
+  ): Promise<PageDto<EventWithParticipantCount>> {
     const { skip, take, name, location, before, after, sort } = query;
     const where: Prisma.EventWhereInput = {
       ...baseWhere,
@@ -101,13 +201,16 @@ export class EventsService {
         orderBy,
         include: {
           links: true,
+          _count: { select: { participants: true } },
         },
       }),
     ]);
 
     const pageMetaDto = new PageMetaDto({ itemCount, pageOptionsDto: query });
     return new PageDto(
-      events.map((event) => this.resolvePhotoUrl(event)),
+      events.map((event) =>
+        this.withParticipantCount(this.resolvePhotoUrl(event)),
+      ),
       pageMetaDto,
     );
   }
@@ -116,14 +219,16 @@ export class EventsService {
     query: EventListingDto,
     eventsIds: string[],
     userType: OrganizerType,
-  ): Promise<PageDto<Event>> {
+  ): Promise<PageDto<EventWithParticipantCount>> {
     return this.findPage(
       query,
       userType === OrganizerType.superadmin ? {} : { uuid: { in: eventsIds } },
     );
   }
 
-  async findAllPublic(query: EventListingDto): Promise<PageDto<Event>> {
+  async findAllPublic(
+    query: EventListingDto,
+  ): Promise<PageDto<EventWithParticipantCount>> {
     return this.findPage(query, { isPublic: true, isVerified: true });
   }
 
@@ -132,6 +237,7 @@ export class EventsService {
     photo: Express.Multer.File | undefined,
     adminUuid: string,
     userType: OrganizerType,
+    actor: AuditActor,
   ): Promise<Event> {
     const { links, isVerified, isFeatured, ...data } = eventDto;
 
@@ -167,6 +273,12 @@ export class EventsService {
           },
         });
 
+        await this.recordEventAudit(tx, actor, {
+          action: AuditAction.EventCreated,
+          before: null,
+          after: createdEvent,
+        });
+
         return createdEvent;
       });
 
@@ -187,12 +299,13 @@ export class EventsService {
     }
   }
 
-  async findOne(uuid: string): Promise<Event> {
+  async findOne(uuid: string): Promise<EventWithParticipantCount> {
     // TODO: superadmin dowolny, organizator swoje
     const event = await this.prisma.event.findUnique({
       where: { uuid },
       include: {
         links: true,
+        _count: { select: { participants: true } },
       },
     });
 
@@ -200,10 +313,10 @@ export class EventsService {
       throw new NotFoundException(`Event with UUID ${uuid} not found`);
     }
 
-    return this.resolvePhotoUrl(event);
+    return this.withParticipantCount(this.resolvePhotoUrl(event));
   }
 
-  async findOnePublic(slug: string): Promise<Event> {
+  async findOnePublic(slug: string): Promise<EventWithParticipantCount> {
     const event = await this.prisma.event.findUnique({
       where: {
         slug,
@@ -216,6 +329,7 @@ export class EventsService {
             formDefinitions: { include: { attribute: true } },
           },
         },
+        _count: { select: { participants: true } },
       },
     });
 
@@ -223,7 +337,22 @@ export class EventsService {
       throw new NotFoundException(`Event with slug ${slug} not found`);
     }
 
-    return this.resolvePhotoUrl(event);
+    const { _count, registerForm, ...rest } = event;
+    return this.resolvePhotoUrl({
+      ...rest,
+      registerForm:
+        registerForm === null
+          ? null
+          : {
+              ...registerForm,
+              isCurrentlyOpen: isFormCurrentlyOpen(registerForm, {
+                registerFormUuid: event.registerFormUuid,
+                participantsLimit: event.participantsLimit,
+                participantsCount: _count.participants,
+              }),
+            },
+      registeredParticipantCount: _count.participants,
+    });
   }
 
   async update(
@@ -231,19 +360,11 @@ export class EventsService {
     eventDto: EventUpdateDto,
     photo: Express.Multer.File | undefined,
     userType: OrganizerType,
+    actor: AuditActor,
   ): Promise<Event> {
     // TODO: superadmin dowolny, organizator swoje
     const { links, isVerified, isFeatured, photoUrl, ...data } = eventDto;
     const removePhoto = photoUrl === null;
-
-    let previousPhotoKey: string | null = null;
-    if (photo !== undefined || removePhoto) {
-      const existing = await this.prisma.event.findUnique({ where: { uuid } });
-      if (existing == null) {
-        throw new NotFoundException(`Event with UUID ${uuid} not found`);
-      }
-      previousPhotoKey = existing.photoKey;
-    }
 
     const newPhotoKey =
       photo === undefined
@@ -261,33 +382,49 @@ export class EventsService {
       ...photoData,
     };
 
-    let event: Prisma.EventGetPayload<{ include: { links: true } }>;
+    let event: EventWithLinks;
+    let previousPhotoKey = null as string | null;
     try {
-      event =
-        links === undefined
-          ? await this.prisma.event.update({
-              where: { uuid },
-              data: updateData,
-              include: {
-                links: true,
-              },
-            })
-          : await this.prisma.$transaction(async (tx) => {
-              await tx.eventLink.deleteMany({
-                where: { eventUuid: uuid },
-              });
+      event = await this.prisma.$transaction(async (tx) => {
+        const previous = await tx.event.findUnique({
+          where: { uuid },
+          include: { links: true },
+        });
+        if (previous == null) {
+          throw new NotFoundException(`Event with UUID ${uuid} not found`);
+        }
 
-              return await tx.event.update({
-                where: { uuid },
-                data: {
-                  ...updateData,
-                  ...(links.length === 0 ? {} : { links: { create: links } }),
-                },
-                include: {
-                  links: true,
-                },
-              });
-            });
+        if (photo !== undefined || removePhoto) {
+          previousPhotoKey = previous.photoKey;
+        }
+
+        if (links !== undefined) {
+          await tx.eventLink.deleteMany({
+            where: { eventUuid: uuid },
+          });
+        }
+
+        const updated = await tx.event.update({
+          where: { uuid },
+          data: {
+            ...updateData,
+            ...(links === undefined || links.length === 0
+              ? {}
+              : { links: { create: links } }),
+          },
+          include: {
+            links: true,
+          },
+        });
+
+        await this.recordEventAudit(tx, actor, {
+          action: AuditAction.EventUpdated,
+          before: previous,
+          after: updated,
+        });
+
+        return updated;
+      });
     } catch (error) {
       if (newPhotoKey !== undefined) {
         await this.storageService.delete(this.bucket, newPhotoKey);
