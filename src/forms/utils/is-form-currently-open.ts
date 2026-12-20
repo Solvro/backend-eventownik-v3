@@ -15,17 +15,24 @@ interface EventParticipantsState {
   participantsCount: number;
 }
 
+export function isParticipantsLimitReached(
+  form: Pick<OpenableForm, "uuid" | "closeOnParticipantsLimit">,
+  event: EventParticipantsState,
+): boolean {
+  return (
+    form.closeOnParticipantsLimit &&
+    event.registerFormUuid === form.uuid &&
+    event.participantsLimit !== null &&
+    event.participantsCount >= event.participantsLimit
+  );
+}
+
 export function isFormCurrentlyOpen(
   form: OpenableForm,
   event: EventParticipantsState,
   now = new Date(),
 ): boolean {
-  const isLimitReached =
-    form.closeOnParticipantsLimit &&
-    event.registerFormUuid === form.uuid &&
-    event.participantsLimit !== null &&
-    event.participantsCount >= event.participantsLimit;
-  if (isLimitReached) {
+  if (isParticipantsLimitReached(form, event)) {
     return false;
   }
 
