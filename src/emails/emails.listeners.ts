@@ -1,3 +1,4 @@
+import { isUUID } from "class-validator";
 import { AttributeChangedEvent } from "src/common/events/attribute-changed.event";
 import {
   ATTRIBUTE_CHANGED_EVENT,
@@ -24,8 +25,26 @@ export class EmailsListeners {
     private readonly prisma: PrismaService,
   ) {}
 
+  /**
+   * Automatic emails go only to participants who registered on their own. Companions are
+   * represented by the participant who registered them, who gets the emails for the group.
+   */
+  private async isCompanion(participantUuid: string) {
+    if (!isUUID(participantUuid)) {
+      return false;
+    }
+    const participant = await this.prisma.participant.findUnique({
+      where: { uuid: participantUuid },
+      select: { companionOfUuid: true },
+    });
+    return participant?.companionOfUuid != null;
+  }
+
   @OnEvent(PARTICIPANT_REGISTERED_EVENT)
   async handleParticipantRegisteredEvent(event: ParticipantRegisteredEvent) {
+    if (await this.isCompanion(event.participantUuid)) {
+      return;
+    }
     const templates = await this.prisma.emailTemplate.findMany({
       where: {
         eventUuid: event.eventUuid,
@@ -44,6 +63,9 @@ export class EmailsListeners {
 
   @OnEvent(PARTICIPANT_DELETED_EVENT)
   async handleParticipantDeletedEvent(event: ParticipantDeletedEvent) {
+    if (event.participant.companionOfUuid != null) {
+      return;
+    }
     const templates = await this.prisma.emailTemplate.findMany({
       where: {
         eventUuid: event.eventUuid,
@@ -64,6 +86,9 @@ export class EmailsListeners {
 
   @OnEvent(FORM_FILLED_EVENT)
   async handleFormFilledEvent(event: FormFilledEvent) {
+    if (await this.isCompanion(event.participantUuid)) {
+      return;
+    }
     const templates = await this.prisma.emailTemplate.findMany({
       where: {
         eventUuid: event.eventUuid,
@@ -86,6 +111,9 @@ export class EmailsListeners {
 
   @OnEvent(ATTRIBUTE_CHANGED_EVENT)
   async handleAttributeChangedEvent(event: AttributeChangedEvent) {
+    if (await this.isCompanion(event.participantUuid)) {
+      return;
+    }
     const templates = await this.prisma.emailTemplate.findMany({
       where: {
         eventUuid: event.eventUuid,

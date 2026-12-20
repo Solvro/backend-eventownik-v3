@@ -10,6 +10,7 @@ import type { AuditActor } from "src/audit-log/audit-log.types";
 import { PageMetaDto } from "src/common/dto/page-meta.dto";
 import type { PageOptionsDto } from "src/common/dto/page-options.dto";
 import { PageDto } from "src/common/dto/page.dto";
+import type { Prisma } from "src/generated/prisma/client";
 import { EmailStatus } from "src/generated/prisma/enums";
 import { PrismaService } from "src/prisma/prisma.service";
 
@@ -25,6 +26,14 @@ import { ConfigService } from "@nestjs/config";
 import type { ParticipantForParsing } from "./email-content-parser.service";
 import { EmailContentParserService } from "./email-content-parser.service";
 import { EMAIL_QUEUE_NAME, EMAIL_SEND_JOB_NAME } from "./emails.constants";
+
+const participantInclude = {
+  attributes: true,
+  companions: {
+    select: { email: true, ticketToken: true },
+    orderBy: { createdAt: "asc" },
+  },
+} satisfies Prisma.ParticipantInclude;
 
 export interface EmailSendJobData {
   emailUuid: string;
@@ -138,7 +147,7 @@ export class EmailDeliveryService {
       participantSnapshot ??
       (await this.prisma.participant.findUnique({
         where: { uuid: participantUuid },
-        include: { attributes: true },
+        include: participantInclude,
       }));
 
     if (participant == null) {
@@ -256,7 +265,7 @@ export class EmailDeliveryService {
     } else {
       const found = await this.prisma.participant.findFirst({
         where: { uuid: participantUuid, eventUuid },
-        include: { attributes: true },
+        include: participantInclude,
       });
       if (found == null) {
         throw new BadRequestException("Participant not found in this event");

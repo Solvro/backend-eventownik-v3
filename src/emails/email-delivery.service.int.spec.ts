@@ -202,6 +202,85 @@ describe("EmailDeliveryService (integration)", () => {
     return status.uuid;
   }
 
+  async function setupGroup() {
+    const event = await createEvent();
+    const template = await createEmailTemplate(event.uuid, {
+      content: '<p><span data-id="/ticket_link">Ticket</span></p>',
+    });
+    const main = await createParticipant(event.uuid);
+    const companion = await prisma.participant.create({
+      data: {
+        email: "o'companion@delivery-int.local",
+        eventUuid: event.uuid,
+        companionOfUuid: main.uuid,
+      },
+    });
+    const linkOf = ({ ticketToken }: Participant) => {
+      const url = `http://localhost:3000/${event.slug}/ticket/${ticketToken}`;
+      return `<a href="${url}">${url}</a>`;
+    };
+    return { event, template, main, companion, linkOf };
+  }
+
+  async function deliver(emailUuid: string, participantUuid: string) {
+    await service.deliverEmailToParticipants(
+      emailUuid,
+      participantUuid,
+      await createPendingStatus(emailUuid, participantUuid),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // ticket links
+  // ---------------------------------------------------------------------------
+
+  describe("ticket links", () => {
+    it("gives the registering participant a separate ticket for every person", async () => {
+      const { template, main, companion, linkOf } = await setupGroup();
+
+      await deliver(template.uuid, main.uuid);
+
+      expect(mockMailerService.sendMail).toHaveBeenCalledTimes(1);
+      expect(mockMailerService.sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: main.email,
+          html: `<p>${main.email}: ${linkOf(main)}<br>o&#39;companion@delivery-int.local: ${linkOf(companion)}</p>`,
+        }),
+      );
+    });
+
+    it("gives a companion only their own ticket", async () => {
+      const { template, companion, linkOf } = await setupGroup();
+
+      await deliver(template.uuid, companion.uuid);
+
+      expect(mockMailerService.sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: companion.email,
+          html: `<p>${linkOf(companion)}</p>`,
+        }),
+      );
+    });
+
+    it("shows the tickets of the group in a test email too", async () => {
+      const { event, template, main, companion, linkOf } = await setupGroup();
+
+      await service.sendTestEmail(
+        event.uuid,
+        template.uuid,
+        "organizer@delivery-int.local",
+        main.uuid,
+      );
+
+      expect(mockMailerService.sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: "organizer@delivery-int.local",
+          html: expect.stringContaining(linkOf(companion)) as string,
+        }),
+      );
+    });
+  });
+
   // ---------------------------------------------------------------------------
   // sendEmailToParticipants
   // ---------------------------------------------------------------------------

@@ -28,6 +28,17 @@ export class FormWithDefinitions {
 
   closeOnParticipantsLimit: boolean;
 
+  @ApiProperty({
+    description:
+      "Registration form only: whether a participant can register companions in the same submission.",
+  })
+  allowCompanions: boolean;
+
+  @ApiProperty({
+    description: "Maximum number of companions per registration.",
+  })
+  maxCompanions: number;
+
   @ApiProperty({ enum: OpenCondition })
   openCondition: OpenCondition;
 

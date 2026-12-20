@@ -1,5 +1,6 @@
 import { Transform, Type, plainToInstance } from "class-transformer";
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsEmail,
@@ -32,6 +33,54 @@ export class ParticipantAttributeDto {
   value?: unknown;
 }
 
+function parseAttributes({ value }: { value: unknown }): unknown {
+  if (value === null || value === undefined || value === "") {
+    return [];
+  }
+  if (typeof value === "string") {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      const array = Array.isArray(parsed) ? parsed : [parsed];
+      return plainToInstance(ParticipantAttributeDto, array);
+    } catch {
+      return value;
+    }
+  }
+
+  return value;
+}
+
+export class CompanionSubmissionDto {
+  @ApiPropertyOptional({
+    description:
+      "Email of a new companion. Required on the registration form, ignored on other forms",
+  })
+  @IsOptional()
+  @IsString()
+  @IsEmail()
+  email?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "UUID of an existing companion of the participant. Required on forms other than the registration form",
+  })
+  @IsOptional()
+  @IsString()
+  @IsUUID()
+  participantId?: string;
+
+  @ApiProperty({
+    isArray: true,
+    description:
+      "Attributes of the companion, the same as the registration form attributes",
+  })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ParticipantAttributeDto)
+  @Transform(parseAttributes)
+  attributes: ParticipantAttributeDto[];
+}
+
 export class FormSubmitionDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -54,22 +103,7 @@ export class FormSubmitionDto {
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => ParticipantAttributeDto)
-  @Transform(({ value }) => {
-    if (value === null || value === undefined || value === "") {
-      return [];
-    }
-    if (typeof value === "string") {
-      try {
-        const parsed: unknown = JSON.parse(value);
-        const array = Array.isArray(parsed) ? parsed : [parsed];
-        return plainToInstance(ParticipantAttributeDto, array);
-      } catch {
-        return value as unknown;
-      }
-    }
-
-    return value as unknown;
-  })
+  @Transform(parseAttributes)
   attributes: ParticipantAttributeDto[];
 
   @ApiPropertyOptional({
@@ -87,6 +121,20 @@ export class FormSubmitionDto {
   @IsOptional()
   @IsBoolean()
   termsAccepted?: boolean;
+
+  @ApiPropertyOptional({
+    type: CompanionSubmissionDto,
+    isArray: true,
+    description:
+      "Registration form (when the form allows companions): new people registered together with the participant, each with an email. Each companion is created as a separate participant (taking one place in the limit) linked to the registering participant. Only the registering participant gets the emails.\n\n" +
+      "Other forms: answers of the participant's existing companions, each with its participantId. They are saved together with the participant's answers, all or nothing.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => CompanionSubmissionDto)
+  companions?: CompanionSubmissionDto[];
 
   @ApiProperty({ description: "Cloudflare Turnstile response token" })
   @IsString()

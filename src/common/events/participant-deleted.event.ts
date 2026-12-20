@@ -5,6 +5,8 @@ export interface DeletedParticipantSnapshot {
   email: string;
   createdAt: Date;
   updatedAt: Date;
+  /** Set when the deleted participant was a companion of another participant */
+  companionOfUuid?: string | null;
   attributes: {
     attributeUuid: string;
     value: Prisma.JsonValue | null;

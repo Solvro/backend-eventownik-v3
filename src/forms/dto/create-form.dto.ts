@@ -8,6 +8,8 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Max,
+  Min,
   ValidateNested,
 } from "class-validator";
 import { OpenCondition } from "src/generated/prisma/client";
@@ -82,6 +84,26 @@ export class CreateFormDto {
   @IsOptional()
   @IsBoolean()
   closeOnParticipantsLimit?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "Only applies to the registration form. When true, a participant can register companions (additional people) in the same submission. Each companion takes one place in the participants limit. Defaults to false.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  allowCompanions?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "Maximum number of companions a participant can register when allowCompanions is true. Defaults to 1.",
+    minimum: 1,
+    maximum: 20,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  maxCompanions?: number;
 
   @ApiPropertyOptional({
     description: "Custom order of the form within the event.",
