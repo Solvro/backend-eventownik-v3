@@ -734,7 +734,7 @@ export class FormsService {
 
   /**
    * Validates the submitted attribute values of one person against the form: membership in the
-   * form, file tokens (claimed here), block capacity and required attributes.
+   * form, file tokens (claimed here), picked blocks and required attributes.
    * Returns the values to save, keyed by attribute UUID.
    */
   private async prepareSubmittedAttributes(
@@ -747,6 +747,11 @@ export class FormsService {
       }>[];
       attributes: ParticipantAttributeDto[];
       participantId?: string;
+      /**
+       * Collects the newly picked blocks. The caller checks their capacity with
+       * `checkJoinedBlocks` once the whole group is saved
+       */
+      joinedBlockIds: Set<string>;
     },
   ): Promise<Record<string, unknown>> {
     const { eventUuid, formUuid, formDefinitions, participantId } = context;
@@ -844,19 +849,20 @@ export class FormsService {
           if (previousBlockIds.includes(trimmedBlockId)) {
             continue;
           }
-          const canSignIn =
+          const isSelectable =
             isUUID(trimmedBlockId) &&
-            (await this.blocksService.canSignInToBlock(
+            (await this.blocksService.isSelectableBlock(
               eventUuid,
               attributeUuid,
               trimmedBlockId,
               prisma,
             ));
-          if (!canSignIn) {
+          if (!isSelectable) {
             throw new BadRequestException(
-              `Cannot sign in to block ${trimmedBlockId} because it is at full capacity, is a root block, or does not belong to the correct event/attribute.`,
+              `Cannot sign in to block ${trimmedBlockId} because it is a root block, or does not belong to the correct event/attribute.`,
             );
           }
+          context.joinedBlockIds.add(trimmedBlockId);
         }
       }
     }
@@ -907,6 +913,24 @@ export class FormsService {
     }
 
     return submittedAttributes;
+  }
+
+  /**
+   * Checks the capacity of the blocks joined in the submission, once everyone in it is saved.
+   * Judging the final state lets people of one group swap places in full blocks.
+   */
+  private async checkJoinedBlocks(
+    joinedBlockIds: Set<string>,
+    prisma: Prisma.TransactionClient,
+  ) {
+    if (
+      joinedBlockIds.size > 0 &&
+      (await this.blocksService.hasOverfilledBlock([...joinedBlockIds], prisma))
+    ) {
+      throw new BadRequestException(
+        `Cannot sign in because a chosen block is at full capacity.`,
+      );
+    }
   }
 
   private toBlockIds(value: unknown): unknown[] {
@@ -1137,6 +1161,8 @@ export class FormsService {
         prisma,
       );
 
+      const joinedBlockIds = new Set<string>();
+
       const mainAttributes = await this.prepareSubmittedAttributes(prisma, {
         eventUuid: event.uuid,
         formUuid,
@@ -1145,6 +1171,7 @@ export class FormsService {
         participantId: isRegistrationForm
           ? undefined
           : submissionData.participantId,
+        joinedBlockIds,
       });
 
       if (!isRegistrationForm && submissionData.participantId !== undefined) {
@@ -1166,8 +1193,6 @@ export class FormsService {
           },
         );
 
-        // Companions are saved one by one after the participant, so block capacity checks
-        // already count everyone saved earlier in this submission
         const updatedCompanions: Participant[] = [];
         for (const companion of companions) {
           const companionId = companion.participantId ?? "";
@@ -1179,6 +1204,7 @@ export class FormsService {
               formDefinitions: form.formDefinitions,
               attributes: companion.attributes,
               participantId: companionId,
+              joinedBlockIds,
             },
           );
           updatedCompanions.push(
@@ -1203,6 +1229,8 @@ export class FormsService {
           );
         }
 
+        await this.checkJoinedBlocks(joinedBlockIds, prisma);
+
         return {
           participant: updated,
           companions: updatedCompanions,
@@ -1225,8 +1253,6 @@ export class FormsService {
           { trustedFileValues: true, consent, tx: prisma },
         );
 
-        // Companions are processed one by one after the main participant, so block capacity
-        // checks already count everyone registered earlier in this submission
         const registeredCompanions: Participant[] = [];
         for (const companion of companions) {
           const companionAttributes = await this.prepareSubmittedAttributes(
@@ -1236,6 +1262,7 @@ export class FormsService {
               formUuid,
               formDefinitions: form.formDefinitions,
               attributes: companion.attributes,
+              joinedBlockIds,
             },
           );
           registeredCompanions.push(
@@ -1260,6 +1287,8 @@ export class FormsService {
             ),
           );
         }
+
+        await this.checkJoinedBlocks(joinedBlockIds, prisma);
 
         return {
           participant,

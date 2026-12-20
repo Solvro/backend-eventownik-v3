@@ -87,8 +87,9 @@ describe("FormsService", () => {
     register: jest.fn(),
   };
   const mockBlocksService = {
-    canSignInToBlock: jest.fn(),
+    isSelectableBlock: jest.fn(),
     lockBlocks: jest.fn(),
+    hasOverfilledBlock: jest.fn(),
   };
 
   const mockStorageService = {
@@ -707,7 +708,7 @@ describe("FormsService", () => {
           },
         ],
       });
-      mockBlocksService.canSignInToBlock.mockResolvedValue(true);
+      mockBlocksService.isSelectableBlock.mockResolvedValue(true);
       mockedIsFormCurrentlyOpen.mockReturnValue(true);
       mockParticipantsService.register.mockResolvedValue({
         id: 1,
@@ -789,7 +790,7 @@ describe("FormsService", () => {
         ],
       });
       mockedIsFormCurrentlyOpen.mockReturnValue(true);
-      mockBlocksService.canSignInToBlock.mockResolvedValue(true);
+      mockBlocksService.isSelectableBlock.mockResolvedValue(true);
       mockParticipantsService.register.mockResolvedValue({
         id: 1,
         email: submissionData.email,

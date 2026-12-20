@@ -367,17 +367,14 @@ export class BlocksService {
     await tx.$queryRaw`SELECT uuid FROM "Blocks" WHERE uuid IN (${Prisma.join(blockIds)}) ORDER BY uuid FOR UPDATE`;
   }
 
-  async canSignInToBlock(
+  /** Whether participants can pick the block: it belongs to the attribute and isn't the root */
+  async isSelectableBlock(
     eventId: string,
     attributeId: string,
     blockId: string,
     tx: Prisma.TransactionClient,
   ) {
-    const prisma = this.getClient(tx);
-
-    await prisma.$queryRaw`SELECT uuid FROM "Blocks" WHERE uuid = ${blockId} FOR UPDATE`;
-
-    const block = await prisma.block.findFirst({
+    const block = await tx.block.findFirst({
       where: {
         uuid: blockId,
         attributeUuid: attributeId,
@@ -385,18 +382,27 @@ export class BlocksService {
           eventUuid: eventId,
         },
       },
+      select: { isRootBlock: true },
     });
+    return block !== null && !block.isRootBlock;
+  }
 
-    if (block == null || block.isRootBlock) {
-      return false;
+  /**
+   * Whether any of the blocks holds more participants than its capacity allows. Lock the blocks
+   * with `lockBlocks` and save the new choices first, in the same transaction.
+   */
+  async hasOverfilledBlock(blockIds: string[], tx: Prisma.TransactionClient) {
+    const blocks = await tx.block.findMany({
+      where: { uuid: { in: blockIds }, capacity: { not: null } },
+      select: { uuid: true, capacity: true },
+    });
+    for (const { uuid, capacity } of blocks) {
+      const count = await this.getBlockParticipantsCount(uuid, tx);
+      if (capacity !== null && count > capacity) {
+        return true;
+      }
     }
-
-    if (block.capacity === null) {
-      return true;
-    }
-
-    const count = await this.getBlockParticipantsCount(blockId, tx);
-    return count < block.capacity;
+    return false;
   }
 
   async getBlockTree(eventSlug: string, attributeUuid: string): Promise<Block> {

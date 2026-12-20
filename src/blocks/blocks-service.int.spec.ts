@@ -119,64 +119,61 @@ describe("BlocksService (integration)", () => {
     return { ...setup, expected: [unordered, first, second] };
   }
 
-  describe("canSignInToBlock", () => {
-    it("allows signing in to a block without a capacity", async () => {
-      const { event, attribute, root } = await createBlockAttribute();
-      const block = await createBlock(attribute, root, null);
-      await signUpParticipant(event, attribute, block);
-
-      const result = await service.canSignInToBlock(
-        event.uuid,
-        attribute.uuid,
-        block.uuid,
-        prisma,
-      );
-
-      expect(result).toBe(true);
-    });
-
-    it("allows signing in while seats remain", async () => {
-      const { event, attribute, root } = await createBlockAttribute();
-      const block = await createBlock(attribute, root, 2);
-      await signUpParticipant(event, attribute, block);
-
-      const result = await service.canSignInToBlock(
-        event.uuid,
-        attribute.uuid,
-        block.uuid,
-        prisma,
-      );
-
-      expect(result).toBe(true);
-    });
-
-    it("rejects signing in once the capacity is reached", async () => {
+  describe("isSelectableBlock", () => {
+    it("accepts a block of the attribute, also when it is full", async () => {
       const { event, attribute, root } = await createBlockAttribute();
       const block = await createBlock(attribute, root, 1);
       await signUpParticipant(event, attribute, block);
 
-      const result = await service.canSignInToBlock(
-        event.uuid,
-        attribute.uuid,
-        block.uuid,
-        prisma,
-      );
-
-      expect(result).toBe(false);
+      expect(
+        await service.isSelectableBlock(
+          event.uuid,
+          attribute.uuid,
+          block.uuid,
+          prisma,
+        ),
+      ).toBe(true);
     });
 
-    it("rejects signing in to the root block", async () => {
+    it("rejects the root block and blocks of another event", async () => {
       const { event, attribute, root } = await createBlockAttribute();
+      const other = await createBlockAttribute();
+      const otherBlock = await createBlock(other.attribute, other.root, null);
 
-      const result = await service.canSignInToBlock(
-        event.uuid,
-        attribute.uuid,
-        root.uuid,
-        prisma,
-      );
-
-      expect(result).toBe(false);
+      for (const blockUuid of [root.uuid, otherBlock.uuid]) {
+        expect(
+          await service.isSelectableBlock(
+            event.uuid,
+            attribute.uuid,
+            blockUuid,
+            prisma,
+          ),
+        ).toBe(false);
+      }
     });
+  });
+
+  describe("hasOverfilledBlock", () => {
+    it.each([
+      { capacity: null, participants: 2, expected: false },
+      { capacity: 2, participants: 1, expected: false },
+      { capacity: 2, participants: 2, expected: false },
+      { capacity: 1, participants: 2, expected: true },
+    ])(
+      "returns $expected for $participants participants and capacity $capacity",
+      async ({ capacity, participants, expected }) => {
+        const { event, attribute, root } = await createBlockAttribute();
+        const empty = await createBlock(attribute, root, 1);
+        const block = await createBlock(attribute, root, capacity);
+        for (let index = 0; index < participants; index++) {
+          await signUpParticipant(event, attribute, block);
+        }
+
+        expect(
+          await service.hasOverfilledBlock([empty.uuid, block.uuid], prisma),
+        ).toBe(expected);
+      },
+    );
   });
 
   describe("getBlockTree", () => {
@@ -225,47 +222,25 @@ describe("BlocksService (integration)", () => {
       const { event, attribute, root } = await createBlockAttribute();
       const block = await createBlock(attribute, root, 1);
 
+      const signUp = async (email: string) =>
+        prisma.$transaction(async (tx) => {
+          await service.lockBlocks([block.uuid], tx);
+          await tx.participant.create({
+            data: {
+              email,
+              eventUuid: event.uuid,
+              attributes: {
+                create: { attributeUuid: attribute.uuid, value: [block.uuid] },
+              },
+            },
+          });
+          if (await service.hasOverfilledBlock([block.uuid], tx)) {
+            throw new Error("at full capacity");
+          }
+        });
       const results = await Promise.allSettled([
-        prisma.$transaction(async (tx) => {
-          const canSign = await service.canSignInToBlock(
-            event.uuid,
-            attribute.uuid,
-            block.uuid,
-            tx,
-          );
-          if (!canSign) {
-            throw new Error("at full capacity");
-          }
-          return prisma.participant.create({
-            data: {
-              email: `user1@test.local`,
-              eventUuid: event.uuid,
-              attributes: {
-                create: { attributeUuid: attribute.uuid, value: [block.uuid] },
-              },
-            },
-          });
-        }),
-        prisma.$transaction(async (tx) => {
-          const canSign = await service.canSignInToBlock(
-            event.uuid,
-            attribute.uuid,
-            block.uuid,
-            tx,
-          );
-          if (!canSign) {
-            throw new Error("at full capacity");
-          }
-          return prisma.participant.create({
-            data: {
-              email: `user2@test.local`,
-              eventUuid: event.uuid,
-              attributes: {
-                create: { attributeUuid: attribute.uuid, value: [block.uuid] },
-              },
-            },
-          });
-        }),
+        signUp("user1@test.local"),
+        signUp("user2@test.local"),
       ]);
 
       const fulfilled = results.filter((r) => r.status === "fulfilled");

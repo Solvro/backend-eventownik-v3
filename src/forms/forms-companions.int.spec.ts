@@ -462,6 +462,98 @@ describe("FormsService companions (integration)", () => {
     return row?.value ?? null;
   }
 
+  type Table = "A" | "B";
+  type Person = "main" | "first" | "second";
+  type Seats = Partial<Record<Person, Table>>;
+
+  interface SeatsOptions {
+    capacity: Record<Table, number>;
+    seats: Seats;
+    strangers?: Partial<Record<Table, number>>;
+  }
+  interface SeatsScenario extends SeatsOptions {
+    name: string;
+    submitted: Seats;
+  }
+
+  /** A registered group and two tables, with the given people (and strangers) already seated */
+  async function setupSeats(options: SeatsOptions) {
+    const data = await setup({ tableCapacity: options.capacity.A });
+    const secondTable = await prisma.block.create({
+      data: {
+        name: "Table 2",
+        attributeUuid: data.tableAttribute.uuid,
+        parentUuid: data.table.parentUuid,
+        capacity: options.capacity.B,
+      },
+    });
+    const tables = { A: data.table.uuid, B: secondTable.uuid };
+    const { registered, tableForm } = await registerGroup(
+      data,
+      "main@example.com",
+    );
+    const companionOf = (email: string) =>
+      registered.companions?.find((companion) => companion.email === email)
+        ?.uuid ?? "";
+    const people = {
+      main: registered.uuid,
+      first: companionOf("first-main@example.com"),
+      second: companionOf("second-main@example.com"),
+    };
+    const answer = (table: Table) => ({
+      attributeUuid: data.tableAttribute.uuid,
+      value: [tables[table]],
+    });
+
+    for (const [name, table] of Object.entries(options.seats)) {
+      await prisma.participantAttribute.create({
+        data: { participantUuid: people[name as Person], ...answer(table) },
+      });
+    }
+    for (const [table, count] of Object.entries(options.strangers ?? {})) {
+      for (let index = 0; index < count; index++) {
+        await prisma.participant.create({
+          data: {
+            email: `stranger-${table}-${String(index)}@example.com`,
+            eventUuid: data.event.uuid,
+            attributes: { create: answer(table as Table) },
+          },
+        });
+      }
+    }
+
+    async function submitSeats({ main, ...companions }: Seats) {
+      return service.formSubmit(
+        data.event.slug,
+        tableForm.uuid,
+        {
+          participantId: people.main,
+          attributes: main === undefined ? [] : [answer(main)],
+          companions: Object.entries(companions).map(([name, table]) => ({
+            participantId: people[name as Person],
+            attributes: [answer(table)],
+          })),
+          "cf-turnstile-response": "token",
+        },
+        REQUEST,
+      );
+    }
+
+    async function getSeats() {
+      const seats: Seats = {};
+      for (const [name, uuid] of Object.entries(people)) {
+        const value = await tableOf(data, uuid);
+        if (value !== null) {
+          const [blockUuid] = value as string[];
+          seats[name as Person] = blockUuid === tables.A ? "A" : "B";
+        }
+      }
+      return seats;
+    }
+
+    return { submitSeats, getSeats };
+  }
+
   describe("later forms", () => {
     it("signs the participant and their companions in to a table at once", async () => {
       const data = await setup({ tableCapacity: 4 });
@@ -552,6 +644,66 @@ describe("FormsService companions (integration)", () => {
         ),
       ).rejects.toThrow(/own companions/);
       expect(await tableOf(data, second.uuid)).toBeNull();
+    });
+
+    describe("table capacity is checked for the final state of the group", () => {
+      it.each<SeatsScenario>([
+        {
+          name: "1: companions join the table the participant leaves",
+          capacity: { A: 2, B: 2 },
+          seats: { main: "A" },
+          submitted: { main: "B", first: "A", second: "A" },
+        },
+        {
+          name: "2: the participant takes the place a companion leaves",
+          capacity: { A: 1, B: 1 },
+          seats: { first: "A" },
+          submitted: { main: "A", first: "B" },
+        },
+        {
+          name: "3: the participant and a companion swap places",
+          capacity: { A: 1, B: 1 },
+          seats: { main: "A", first: "B" },
+          submitted: { main: "B", first: "A" },
+        },
+        {
+          name: "6: a person already at an over-capacity table stays there",
+          capacity: { A: 1, B: 1 },
+          seats: { main: "A" },
+          strangers: { A: 2 },
+          submitted: { main: "A", first: "B" },
+        },
+      ])("accepts $name", async ({ submitted, ...options }) => {
+        const { submitSeats, getSeats } = await setupSeats(options);
+
+        await submitSeats(submitted);
+
+        expect(await getSeats()).toEqual(submitted);
+      });
+
+      it.each<SeatsScenario>([
+        {
+          name: "4: joining a full table that nobody in the group leaves",
+          capacity: { A: 2, B: 1 },
+          seats: { main: "A", first: "A" },
+          strangers: { B: 1 },
+          submitted: { main: "B", first: "A" },
+        },
+        {
+          name: "5: replacing a person at an over-capacity table",
+          capacity: { A: 1, B: 5 },
+          seats: { main: "A", first: "B" },
+          strangers: { A: 2 },
+          submitted: { main: "B", first: "A" },
+        },
+      ])("rejects $name", async ({ submitted, ...options }) => {
+        const { submitSeats, getSeats } = await setupSeats(options);
+
+        await expect(submitSeats(submitted)).rejects.toThrow(/full capacity/);
+
+        expect(await getSeats()).toEqual(options.seats);
+        expect(emit).not.toHaveBeenCalled();
+      });
     });
 
     it("lets groups pick the same tables in a different order at once", async () => {
