@@ -1,6 +1,9 @@
 import { OpenCondition } from "src/generated/prisma/enums";
 
-import { isFormCurrentlyOpen } from "./is-form-currently-open";
+import {
+  isFormCurrentlyOpen,
+  isParticipantsLimitReached,
+} from "./is-form-currently-open";
 
 const now = new Date("2026-11-18T12:00:00.000Z");
 const before = new Date("2026-11-15T12:00:00.000Z");
@@ -85,5 +88,26 @@ describe("isFormCurrentlyOpen", () => {
         isFormCurrentlyOpen(form, { ...full, registerFormUuid: "other" }, now),
       ).toBe(true);
     });
+  });
+});
+
+describe("isParticipantsLimitReached", () => {
+  it("is true for the register form at the limit", () => {
+    expect(
+      isParticipantsLimitReached(form, { ...event, participantsCount: 10 }),
+    ).toBe(true);
+  });
+
+  it("is false below the limit", () => {
+    expect(isParticipantsLimitReached(form, event)).toBe(false);
+  });
+
+  it("is false when closeOnParticipantsLimit is false", () => {
+    expect(
+      isParticipantsLimitReached(
+        { ...form, closeOnParticipantsLimit: false },
+        { ...event, participantsCount: 10 },
+      ),
+    ).toBe(false);
   });
 });

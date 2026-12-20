@@ -20,10 +20,16 @@ import type { CreateFormDto } from "./dto/create-form.dto";
 import { FormListingDto } from "./dto/form-listing.dto";
 import type { FormSubmitionDto } from "./dto/form-submition.dto";
 import { FormsService } from "./forms.service";
-import { isFormCurrentlyOpen } from "./utils/is-form-currently-open";
+import {
+  isFormCurrentlyOpen,
+  isParticipantsLimitReached,
+} from "./utils/is-form-currently-open";
 
 jest.mock("./utils/is-form-currently-open");
 const mockedIsFormCurrentlyOpen = jest.mocked(isFormCurrentlyOpen);
+const mockedIsParticipantsLimitReached = jest.mocked(
+  isParticipantsLimitReached,
+);
 
 const ACTOR: AuditActor = {
   type: LogTrigger.ADMIN,
@@ -68,6 +74,11 @@ describe("FormsService", () => {
       findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn(),
     },
+    participant: {
+      count: jest.fn().mockResolvedValue(0),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   };
 
@@ -82,7 +93,9 @@ describe("FormsService", () => {
     register: jest.fn(),
   };
   const mockBlocksService = {
-    canSignInToBlock: jest.fn(),
+    isSelectableBlock: jest.fn(),
+    lockBlocks: jest.fn(),
+    hasOverfilledBlock: jest.fn(),
   };
 
   const mockStorageService = {
@@ -459,6 +472,27 @@ describe("FormsService", () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    it("should throw a dedicated BadRequestException if the event is full", async () => {
+      mockPrismaService.event.findUnique.mockResolvedValue({
+        uuid: eventUuid,
+        links: [],
+        participants: [],
+      });
+      mockPrismaService.form.findUnique.mockResolvedValue({ uuid: formUuid });
+
+      mockedIsParticipantsLimitReached.mockReturnValueOnce(true);
+      mockedIsFormCurrentlyOpen.mockReturnValue(false);
+
+      await expect(
+        service.formSubmit(eventSlug, formUuid, {
+          attributes: [],
+          "cf-turnstile-response": "token",
+        }),
+      ).rejects.toThrow(
+        new BadRequestException("The event is full, registration is closed"),
+      );
+    });
+
     // Select/multiSelect/block value validation (options membership,
     // maxSelections, block existence) no longer happens in forms.service —
     // it's the canonical normalizer's job now (see
@@ -515,6 +549,7 @@ describe("FormsService", () => {
         submissionData.email,
         [{ attributeUuid: "attr-select", value: "choice-1" }],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -575,6 +610,7 @@ describe("FormsService", () => {
         submissionData.email,
         [{ attributeUuid: "attr-multi", value: ["invalid"] }],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -647,6 +683,7 @@ describe("FormsService", () => {
           },
         ],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -698,7 +735,7 @@ describe("FormsService", () => {
           },
         ],
       });
-      mockBlocksService.canSignInToBlock.mockResolvedValue(true);
+      mockBlocksService.isSelectableBlock.mockResolvedValue(true);
       mockedIsFormCurrentlyOpen.mockReturnValue(true);
       mockParticipantsService.register.mockResolvedValue({
         id: 1,
@@ -725,6 +762,7 @@ describe("FormsService", () => {
           },
         ],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -779,7 +817,7 @@ describe("FormsService", () => {
         ],
       });
       mockedIsFormCurrentlyOpen.mockReturnValue(true);
-      mockBlocksService.canSignInToBlock.mockResolvedValue(true);
+      mockBlocksService.isSelectableBlock.mockResolvedValue(true);
       mockParticipantsService.register.mockResolvedValue({
         id: 1,
         email: submissionData.email,
@@ -806,6 +844,7 @@ describe("FormsService", () => {
           },
         ],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -861,6 +900,7 @@ describe("FormsService", () => {
         submissionData.email,
         [{ attributeUuid: "attr-1", value: "value-1" }],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -1048,6 +1088,8 @@ describe("FormsService", () => {
           {
             trustedFileValues: true,
             actor: expect.objectContaining({ type: "PARTICIPANT" }),
+            tx: expect.anything(),
+            afterCommit: expect.any(Array),
           },
         );
         expect(mockParticipantsService.register).not.toHaveBeenCalled();
@@ -1102,6 +1144,8 @@ describe("FormsService", () => {
         {
           trustedFileValues: true,
           actor: expect.objectContaining({ type: "PARTICIPANT" }),
+          tx: expect.anything(),
+          afterCommit: expect.any(Array),
         },
       );
     });
@@ -1156,6 +1200,7 @@ describe("FormsService", () => {
         submissionData.email,
         [{ attributeUuid: "attr-drawing", value: "drawing-key.png" }],
         {
+          tx: expect.anything(),
           trustedFileValues: true,
           consent: {
             givenAt: expect.any(Date) as Date,
@@ -1295,6 +1340,8 @@ describe("FormsService", () => {
         {
           trustedFileValues: true,
           actor: expect.objectContaining({ type: "PARTICIPANT" }),
+          tx: expect.anything(),
+          afterCommit: expect.any(Array),
         },
       );
     });
