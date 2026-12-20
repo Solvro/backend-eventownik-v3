@@ -330,6 +330,15 @@ describe("FormsService companions (integration)", () => {
       REQUEST,
     );
     expect(await participantsOf(data.event.uuid)).toHaveLength(2);
+
+    await expect(
+      service.formSubmit(
+        data.event.slug,
+        data.form.uuid,
+        submission(person(data, "late@example.com", "Late"), []),
+        REQUEST,
+      ),
+    ).rejects.toThrow(/The event is full, registration is closed/);
   });
 
   it("rejects the same email used twice in one submission", async () => {

@@ -50,7 +50,10 @@ import {
   ParticipantAttributeDto,
 } from "./dto/form-submition.dto";
 import { UpdateFormDto } from "./dto/update-form.dto";
-import { isFormCurrentlyOpen } from "./utils/is-form-currently-open";
+import {
+  isFormCurrentlyOpen,
+  isParticipantsLimitReached,
+} from "./utils/is-form-currently-open";
 
 const IMAGE_MIME_PREFIX = "image/";
 
@@ -1019,12 +1022,17 @@ export class FormsService {
         where: { eventUuid: event.uuid },
       });
 
-      const isFormOpen = isFormCurrentlyOpen(form, {
+      const participantsState = {
         registerFormUuid: event.registerFormUuid,
         participantsLimit: event.participantsLimit,
         participantsCount,
-      });
-      if (!isFormOpen) {
+      };
+      if (isParticipantsLimitReached(form, participantsState)) {
+        throw new BadRequestException(
+          "The event is full, registration is closed",
+        );
+      }
+      if (!isFormCurrentlyOpen(form, participantsState)) {
         throw new BadRequestException(`Form with id: ${formUuid} is closed`);
       }
 

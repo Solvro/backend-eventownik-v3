@@ -20,10 +20,16 @@ import type { CreateFormDto } from "./dto/create-form.dto";
 import { FormListingDto } from "./dto/form-listing.dto";
 import type { FormSubmitionDto } from "./dto/form-submition.dto";
 import { FormsService } from "./forms.service";
-import { isFormCurrentlyOpen } from "./utils/is-form-currently-open";
+import {
+  isFormCurrentlyOpen,
+  isParticipantsLimitReached,
+} from "./utils/is-form-currently-open";
 
 jest.mock("./utils/is-form-currently-open");
 const mockedIsFormCurrentlyOpen = jest.mocked(isFormCurrentlyOpen);
+const mockedIsParticipantsLimitReached = jest.mocked(
+  isParticipantsLimitReached,
+);
 
 const ACTOR: AuditActor = {
   type: LogTrigger.ADMIN,
@@ -464,6 +470,27 @@ describe("FormsService", () => {
           "cf-turnstile-response": "token",
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it("should throw a dedicated BadRequestException if the event is full", async () => {
+      mockPrismaService.event.findUnique.mockResolvedValue({
+        uuid: eventUuid,
+        links: [],
+        participants: [],
+      });
+      mockPrismaService.form.findUnique.mockResolvedValue({ uuid: formUuid });
+
+      mockedIsParticipantsLimitReached.mockReturnValueOnce(true);
+      mockedIsFormCurrentlyOpen.mockReturnValue(false);
+
+      await expect(
+        service.formSubmit(eventSlug, formUuid, {
+          attributes: [],
+          "cf-turnstile-response": "token",
+        }),
+      ).rejects.toThrow(
+        new BadRequestException("The event is full, registration is closed"),
+      );
     });
 
     // Select/multiSelect/block value validation (options membership,

@@ -101,7 +101,7 @@ export class FormsPublicController {
   @ApiNotFoundResponse({ description: "Event or Form not found." })
   @ApiBadRequestResponse({
     description:
-      "Form is closed or invalid, GDPR consent or terms acceptance is missing on the registration form, companions are not allowed or exceed the limit, or there are not enough places left for everyone.",
+      "Form is closed or invalid, the event is full, GDPR consent or terms acceptance is missing on the registration form, companions are not allowed or exceed the limit, or there are not enough places left for everyone.",
   })
   @ApiConflictResponse({
     description:
