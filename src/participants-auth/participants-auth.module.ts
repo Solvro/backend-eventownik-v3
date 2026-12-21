@@ -2,10 +2,14 @@ import type { SignOptions } from "jsonwebtoken";
 import { ParticipantsModule } from "src/participants/participants.module";
 import { PrismaModule } from "src/prisma/prisma.module";
 
+import { BullModule } from "@nestjs/bullmq";
 import { Module } from "@nestjs/common";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { JwtModule } from "@nestjs/jwt";
 
+import { PARTICIPANT_AUTH_EMAIL_QUEUE_NAME } from "./participants-auth-email.constants";
+import { ParticipantsAuthEmailConsumer } from "./participants-auth-email.consumer";
+import { ParticipantsAuthEmailService } from "./participants-auth-email.service";
 import { ParticipantsAuthController } from "./participants-auth.controller";
 import { ParticipantsAuthService } from "./participants-auth.service";
 import { ParticipantsJwtStrategy } from "./participants-jwt.strategy";
@@ -14,6 +18,18 @@ import { ParticipantsJwtStrategy } from "./participants-jwt.strategy";
   imports: [
     PrismaModule,
     ParticipantsModule,
+    BullModule.registerQueue({
+      name: PARTICIPANT_AUTH_EMAIL_QUEUE_NAME,
+      defaultJobOptions: {
+        attempts: 3,
+        backoff: {
+          delay: 1000,
+          type: "exponential",
+        },
+        removeOnComplete: true,
+        removeOnFail: true,
+      },
+    }),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
@@ -34,6 +50,11 @@ import { ParticipantsJwtStrategy } from "./participants-jwt.strategy";
     }),
   ],
   controllers: [ParticipantsAuthController],
-  providers: [ParticipantsAuthService, ParticipantsJwtStrategy],
+  providers: [
+    ParticipantsAuthService,
+    ParticipantsJwtStrategy,
+    ParticipantsAuthEmailService,
+    ParticipantsAuthEmailConsumer,
+  ],
 })
 export class ParticipantsAuthModule {}

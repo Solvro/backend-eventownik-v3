@@ -1,5 +1,4 @@
 import { createHmac, randomInt } from "node:crypto";
-import { TokenResponseDto } from "src/auth/dto/token-response.dto";
 import { generateToken } from "src/common/utils/token.util";
 import { ParticipantsService } from "src/participants/participants.service";
 import { PrismaService } from "src/prisma/prisma.service";
@@ -11,7 +10,10 @@ import { JwtService } from "@nestjs/jwt";
 import { CodeVerificationRequestDTO } from "./dto/code-verification-rquest.dto";
 import { ParticipantTokenResponseDto } from "./dto/participant-token-response.dto";
 import { RequestLoginCodeRequestDTO } from "./dto/request-code-request.dto";
+import { ParticipantsAuthEmailService } from "./participants-auth-email.service";
 import { ParticipantJwtPayload } from "./participants-jwt.strategy";
+
+const LOGIN_CODE_TTL_MINUTES = 10;
 
 @Injectable()
 export class ParticipantsAuthService {
@@ -20,6 +22,7 @@ export class ParticipantsAuthService {
     private readonly participantsService: ParticipantsService,
     private readonly configService: ConfigService,
     private readonly jwtService: JwtService,
+    private readonly participantsAuthEmailService: ParticipantsAuthEmailService,
   ) {}
 
   async sendLoginCode(
@@ -36,23 +39,28 @@ export class ParticipantsAuthService {
 
     const loginCode = this.generateLoginCode();
     const loginCodeHash = this.hashLoginCode(email, loginCode);
+    const expiresAt = new Date(Date.now() + LOGIN_CODE_TTL_MINUTES * 60 * 1000);
 
     await this.prisma.participantLoginCode.upsert({
       where: { email },
       create: {
         email,
         codeHash: loginCodeHash,
-        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        expiresAt,
       },
       update: {
         codeHash: loginCodeHash,
-        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        expiresAt,
         attempts: 0,
       },
     });
 
-    //TODO: send the code
-    console.log(loginCode);
+    await this.participantsAuthEmailService.enqueueLoginCodeEmail({
+      to: email,
+      code: loginCode,
+      expiresAt: expiresAt.toISOString(),
+      expiresInMinutes: LOGIN_CODE_TTL_MINUTES,
+    });
   }
 
   async verifyCode(
