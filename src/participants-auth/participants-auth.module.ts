@@ -8,6 +8,7 @@ import { JwtModule } from "@nestjs/jwt";
 
 import { ParticipantsAuthController } from "./participants-auth.controller";
 import { ParticipantsAuthService } from "./participants-auth.service";
+import { ParticipantsJwtStrategy } from "./participants-jwt.strategy";
 
 @Module({
   imports: [
@@ -33,6 +34,6 @@ import { ParticipantsAuthService } from "./participants-auth.service";
     }),
   ],
   controllers: [ParticipantsAuthController],
-  providers: [ParticipantsAuthService],
+  providers: [ParticipantsAuthService, ParticipantsJwtStrategy],
 })
 export class ParticipantsAuthModule {}

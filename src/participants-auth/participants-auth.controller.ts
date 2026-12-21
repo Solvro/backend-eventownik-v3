@@ -45,7 +45,7 @@ export class ParticipantsAuthController {
   async vrifyCode(
     @Body() codeVerificationRequestDTO: CodeVerificationRequestDTO,
   ): Promise<ParticipantTokenResponseDto> {
-    return await this.participantsAuthService.vrifyCode(
+    return await this.participantsAuthService.verifyCode(
       codeVerificationRequestDTO,
     );
   }

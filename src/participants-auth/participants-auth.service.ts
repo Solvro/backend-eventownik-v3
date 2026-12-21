@@ -11,6 +11,7 @@ import { JwtService } from "@nestjs/jwt";
 import { CodeVerificationRequestDTO } from "./dto/code-verification-rquest.dto";
 import { ParticipantTokenResponseDto } from "./dto/participant-token-response.dto";
 import { RequestLoginCodeRequestDTO } from "./dto/request-code-request.dto";
+import { ParticipantJwtPayload } from "./participants-jwt.strategy";
 
 @Injectable()
 export class ParticipantsAuthService {
@@ -54,7 +55,7 @@ export class ParticipantsAuthService {
     console.log(loginCode);
   }
 
-  async vrifyCode(
+  async verifyCode(
     codeVerificationRequestDTO: CodeVerificationRequestDTO,
   ): Promise<ParticipantTokenResponseDto> {
     const { email, code } = codeVerificationRequestDTO;
@@ -88,15 +89,17 @@ export class ParticipantsAuthService {
       update: {},
     });
 
-    const payload = {
-      email: participantAccount.email,
-      sub: participantAccount.uuid,
-    };
-    const accessToken = this.jwtService.sign(payload);
-
-    const refreshToken = await this.generateRefreshToken(
+    const { refreshTokenUuid, refreshToken } = await this.generateRefreshToken(
       participantAccount.uuid,
     );
+
+    const payload: ParticipantJwtPayload = {
+      sub: participantAccount.uuid,
+      rtid: refreshTokenUuid,
+      typ: "participant",
+    };
+
+    const accessToken = this.jwtService.sign(payload);
 
     return { access_token: accessToken, refresh_token: refreshToken };
   }
@@ -118,21 +121,28 @@ export class ParticipantsAuthService {
       .digest("hex");
   }
 
-  async generateRefreshToken(accountUuid: string) {
+  async generateRefreshToken(accountUuid: string): Promise<{
+    refreshTokenUuid: string;
+    refreshToken: string;
+  }> {
     const { token, hashedToken } = generateToken();
 
     const ttlDays = this.configService.getOrThrow<number>(
       "PARTICIPANT_REFRESH_TOKEN_TTL_DAYS",
     );
 
-    await this.prisma.participantRefreshToken.create({
-      data: {
-        accountUuid,
-        token: hashedToken,
-        expiresAt: new Date(Date.now() + ttlDays),
-      },
-    });
+    const participantRefreshToken =
+      await this.prisma.participantRefreshToken.create({
+        data: {
+          accountUuid,
+          token: hashedToken,
+          expiresAt: new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000),
+        },
+      });
 
-    return token;
+    return {
+      refreshTokenUuid: participantRefreshToken.uuid,
+      refreshToken: token,
+    };
   }
 }
