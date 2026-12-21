@@ -1,3 +1,4 @@
+import { isUUID } from "class-validator";
 import { PrismaService } from "src/prisma/prisma.service";
 
 import { CanActivate, ExecutionContext, Injectable } from "@nestjs/common";
@@ -10,25 +11,32 @@ export class ParticipantEventGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<{
-      params: Record<string, string>;
-      user: ParticipantIdentity;
+      params?: Record<string, string | undefined>;
+      user?: ParticipantIdentity;
     }>();
 
-    const eventUuid = request.params["eventId"];
+    const email = request.user?.email;
+    const eventUuid = request.params?.eventId;
 
-    const participant = await this.prisma.participant.findUnique({
-      where: {
-        email_eventUuid: {
-          email: request.user.email,
-          eventUuid: eventUuid,
-        },
-      },
-    });
-
-    if (participant === null) {
+    if (email === undefined || email === "") {
       return false;
     }
 
-    return true;
+    if (eventUuid === undefined || !isUUID(eventUuid)) {
+      return false;
+    }
+
+    const participant = await this.prisma.participant.findFirst({
+      where: {
+        eventUuid,
+        email: {
+          equals: email,
+          mode: "insensitive",
+        },
+      },
+      select: { uuid: true },
+    });
+
+    return participant !== null;
   }
 }
