@@ -485,5 +485,4 @@ model ParticipantRefreshToken {
 
   @@index([accountUuid])
   @@index([expiresAt])
-  @@map("ParticipantSessions")
 }
