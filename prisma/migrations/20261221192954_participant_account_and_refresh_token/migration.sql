@@ -1,9 +1,3 @@
--- DropIndex
-DROP INDEX "TicketCheckIns_ticketUuid_participantUuid_blockUuid_key";
-
--- AlterTable
-ALTER TABLE "Participants" ALTER COLUMN "ticketToken" SET DEFAULT replace((gen_random_uuid())::text || (gen_random_uuid())::text, '-', '');
-
 -- CreateTable
 CREATE TABLE "ParticipantLoginCode" (
     "email" TEXT NOT NULL,
