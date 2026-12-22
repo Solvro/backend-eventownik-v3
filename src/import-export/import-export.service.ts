@@ -7,6 +7,7 @@ import {
 } from "src/audit-log/audit-log.constants";
 import { AuditLogService } from "src/audit-log/audit-log.service";
 import type { AuditActor } from "src/audit-log/audit-log.types";
+import { normalizeEmail } from "src/common/utils/normalize-email";
 import { Prisma } from "src/generated/prisma/client";
 import { AttributeType } from "src/generated/prisma/enums";
 import {
@@ -243,7 +244,7 @@ export class ImportExportService {
 
     const items = participants.map((dto) => ({
       dto,
-      email: dto.email.trim().toLowerCase(),
+      email: normalizeEmail(dto.email),
     }));
 
     const seenEmails = new Set<string>();

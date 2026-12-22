@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsString, Length } from "class-validator";
+import { IsEmail, IsNotEmpty, Matches } from "class-validator";
 import { NormalizedEmail } from "src/common/decorators/normalized-email.decorator";
 
 import { ApiProperty } from "@nestjs/swagger";
@@ -14,11 +14,10 @@ export class CodeVerificationRequestDTO {
   email: string;
 
   @ApiProperty({
-    description: "OTP login code",
+    description: "6-digit login code",
     example: "141927",
+    pattern: "^[0-9]{6}$",
   })
-  @IsNotEmpty()
-  @IsString()
-  @Length(6, 6)
+  @Matches(/^\d{6}$/, { message: "code must be a 6-digit number" })
   code: string;
 }
