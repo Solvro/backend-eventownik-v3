@@ -1,5 +1,4 @@
 import type { SignOptions } from "jsonwebtoken";
-import { ParticipantsModule } from "src/participants/participants.module";
 import { PrismaModule } from "src/prisma/prisma.module";
 
 import { BullModule } from "@nestjs/bullmq";
@@ -17,7 +16,6 @@ import { ParticipantsJwtStrategy } from "./participants-jwt.strategy";
 @Module({
   imports: [
     PrismaModule,
-    ParticipantsModule,
     BullModule.registerQueue({
       name: PARTICIPANT_AUTH_EMAIL_QUEUE_NAME,
       defaultJobOptions: {

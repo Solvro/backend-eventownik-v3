@@ -1,6 +1,6 @@
 import bcrypt from "bcrypt";
 import { createHash, randomBytes } from "node:crypto";
-import { generateToken } from "src/common/utils/token.util";
+import { generateToken } from "src/common/utils/token.utility";
 import { Admin } from "src/generated/prisma/client";
 
 import {

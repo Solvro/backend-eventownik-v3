@@ -36,7 +36,9 @@ export class ParticipantsJwtStrategy extends PassportStrategy(
     });
   }
 
-  async validate(payload: ParticipantJwtPayload): Promise<ParticipantIdentity> {
+  async validate(
+    payload: Omit<ParticipantJwtPayload, "typ"> & { typ?: string },
+  ): Promise<ParticipantIdentity> {
     if (payload.typ !== "participant") {
       throw new UnauthorizedException();
     }
