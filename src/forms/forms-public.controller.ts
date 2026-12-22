@@ -20,6 +20,7 @@ import { ConfigService } from "@nestjs/config";
 import { FileInterceptor } from "@nestjs/platform-express";
 import {
   ApiBadRequestResponse,
+  ApiConflictResponse,
   ApiConsumes,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -31,6 +32,12 @@ import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
 
 import { FormSubmitionDto } from "./dto/form-submition.dto";
 import { FormsService } from "./forms.service";
+
+/**
+ * Per IP. A registration can carry files of the participant and up to 20 companions,
+ * and each file is a separate request
+ */
+const MAX_UPLOADS_PER_MINUTE = 60;
 
 @ApiTags("Public")
 @ApiTags("FormsPublic")
@@ -65,7 +72,7 @@ export class FormsPublicController {
   @ApiParam({ name: "eventSlug", description: "Event slug of the event" })
   @ApiParam({ name: "id", description: "UUID of the form" })
   @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Throttle({ default: { limit: MAX_UPLOADS_PER_MINUTE, ttl: 60_000 } })
   @UseInterceptors(FileInterceptor("file"))
   async uploadFile(
     @Param("eventSlug") eventSlug: string,
@@ -94,7 +101,11 @@ export class FormsPublicController {
   @ApiNotFoundResponse({ description: "Event or Form not found." })
   @ApiBadRequestResponse({
     description:
-      "Form is closed or invalid, or GDPR consent or terms acceptance is missing on the registration form.",
+      "Form is closed or invalid, the event is full, GDPR consent or terms acceptance is missing on the registration form, companions are not allowed or exceed the limit, or there are not enough places left for everyone.",
+  })
+  @ApiConflictResponse({
+    description:
+      "An email (of the participant or of a companion) is already registered for the event. The body lists them in takenEmails.",
   })
   async submit(
     @Param("eventSlug") eventSlug: string,

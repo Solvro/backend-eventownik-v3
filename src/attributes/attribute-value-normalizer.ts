@@ -6,7 +6,6 @@ import {
   getConfigStringArray,
 } from "src/attributes/attribute-config.utility";
 import { AttributeType, Prisma } from "src/generated/prisma/client";
-import type { PrismaService } from "src/prisma/prisma.service";
 
 import { BadRequestException } from "@nestjs/common";
 
@@ -134,7 +133,7 @@ function normalizeMultiSelect(
 }
 
 async function normalizeBlock(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   attribute: NormalizableAttribute,
   value: unknown,
 ): Promise<NormalizedValue> {
@@ -309,7 +308,7 @@ function normalizeStringValue(
 }
 
 export async function normalizeParticipantAttributeValue(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   attribute: NormalizableAttribute,
   value: unknown,
 ): Promise<NormalizedValue> {

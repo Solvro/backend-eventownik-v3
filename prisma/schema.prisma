@@ -227,6 +227,8 @@ model Form {
   openCondition            OpenCondition @default(MANUAL)
   order                    Int?
   closeOnParticipantsLimit Boolean       @default(true)
+  allowCompanions          Boolean       @default(false)
+  maxCompanions            Int           @default(1)
 
   event            Event?               @relation("EventForms", fields: [eventUuid], references: [uuid], onDelete: Cascade)
   formDefinitions  FormDefinition[]
@@ -277,8 +279,12 @@ model Participant {
   ticketToken String   @unique @default(dbgenerated("replace((gen_random_uuid())::text || (gen_random_uuid())::text, '-', '')"))
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  /// Set when the participant was registered as a companion of another participant
+  companionOfUuid String? @db.Uuid
 
   event               Event                    @relation(fields: [eventUuid], references: [uuid], onDelete: Cascade)
+  companionOf         Participant?             @relation("ParticipantCompanions", fields: [companionOfUuid], references: [uuid], onDelete: SetNull)
+  companions          Participant[]            @relation("ParticipantCompanions")
   attributes          ParticipantAttribute[]
   emails              ParticipantEmailStatus[]
   participantFormLogs ParticipantFormLog[]
@@ -286,6 +292,7 @@ model Participant {
   ticketCheckIns      TicketCheckIn[]
 
   @@unique([email, eventUuid])
+  @@index([companionOfUuid])
   @@map("Participants")
 }
 
