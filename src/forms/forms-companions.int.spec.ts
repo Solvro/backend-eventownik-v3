@@ -449,8 +449,12 @@ describe("FormsService companions (integration)", () => {
         },
       },
     });
+    const { editToken } = await prisma.participant.findUniqueOrThrow({
+      where: { uuid: registered.uuid },
+      select: { editToken: true },
+    });
     emit.mockClear();
-    return { registered, tableForm };
+    return { registered, editToken, tableForm };
   }
 
   function tableAnswer(data: Setup) {
@@ -497,7 +501,7 @@ describe("FormsService companions (integration)", () => {
       },
     });
     const tables = { A: data.table.uuid, B: secondTable.uuid };
-    const { registered, tableForm } = await registerGroup(
+    const { registered, editToken, tableForm } = await registerGroup(
       data,
       "main@example.com",
     );
@@ -536,7 +540,7 @@ describe("FormsService companions (integration)", () => {
         data.event.slug,
         tableForm.uuid,
         {
-          participantId: people.main,
+          editToken,
           attributes: main === undefined ? [] : [answer(main)],
           companions: Object.entries(companions).map(([name, table]) => ({
             participantId: people[name as Person],
@@ -566,7 +570,7 @@ describe("FormsService companions (integration)", () => {
   describe("later forms", () => {
     it("signs the participant and their companions in to a table at once", async () => {
       const data = await setup({ tableCapacity: 4 });
-      const { registered, tableForm } = await registerGroup(
+      const { registered, editToken, tableForm } = await registerGroup(
         data,
         "main@example.com",
       );
@@ -576,7 +580,7 @@ describe("FormsService companions (integration)", () => {
         data.event.slug,
         tableForm.uuid,
         {
-          participantId: registered.uuid,
+          editToken,
           attributes: tableAnswer(data),
           companions: companions.map((companion) => ({
             participantId: companion.uuid,
@@ -598,7 +602,7 @@ describe("FormsService companions (integration)", () => {
 
     it("rolls back the whole group when the table has no room for everyone", async () => {
       const data = await setup({ tableCapacity: 2 });
-      const { registered, tableForm } = await registerGroup(
+      const { registered, editToken, tableForm } = await registerGroup(
         data,
         "main@example.com",
       );
@@ -609,7 +613,7 @@ describe("FormsService companions (integration)", () => {
           data.event.slug,
           tableForm.uuid,
           {
-            participantId: registered.uuid,
+            editToken,
             attributes: tableAnswer(data),
             companions: companions.map((companion) => ({
               participantId: companion.uuid,
@@ -642,7 +646,7 @@ describe("FormsService companions (integration)", () => {
           data.event.slug,
           first.tableForm.uuid,
           {
-            participantId: first.registered.uuid,
+            editToken: first.editToken,
             attributes: tableAnswer(data),
             companions: [
               { participantId: second.uuid, attributes: tableAnswer(data) },
@@ -733,14 +737,14 @@ describe("FormsService companions (integration)", () => {
       }
 
       const results = await Promise.allSettled(
-        groups.map(async ({ registered, tableForm }, index) => {
+        groups.map(async ({ registered, editToken, tableForm }, index) => {
           const tables = [data.table.uuid, secondTable.uuid];
           const [own, theirs] = index % 2 === 0 ? tables : tables.toReversed();
           return service.formSubmit(
             data.event.slug,
             tableForm.uuid,
             {
-              participantId: registered.uuid,
+              editToken,
               attributes: [
                 { attributeUuid: data.tableAttribute.uuid, value: [own] },
               ],

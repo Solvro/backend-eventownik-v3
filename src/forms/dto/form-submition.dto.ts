@@ -82,19 +82,25 @@ export class CompanionSubmissionDto {
 }
 
 export class FormSubmitionDto {
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description:
+      "Email of the participant. Required on the registration form, ignored on other forms (email can only be changed from the admin panel)",
+  })
   @IsOptional()
   @IsString()
   @IsEmail()
   @Transform(({ value }) => (value === "" ? undefined : (value as string)))
   email?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description:
+      "Edit token of the participant from the email link. Required on forms other than the registration form",
+  })
   @IsOptional()
   @IsString()
-  @IsUUID()
+  @IsNotEmpty()
   @Transform(({ value }) => (value === "" ? undefined : (value as string)))
-  participantId?: string;
+  editToken?: string;
 
   @ApiProperty({
     isArray: true,

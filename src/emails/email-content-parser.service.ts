@@ -21,6 +21,7 @@ export interface ParticipantForParsing {
   uuid: string;
   email: string;
   ticketToken?: string;
+  editToken?: string;
   /** People registered by the participant, whose tickets go to the participant too */
   companions?: { email: string; ticketToken: string }[];
   createdAt: Date;
@@ -228,7 +229,7 @@ export class EmailContentParserService {
     }
 
     // form links replacement eg /form_{formUuid} will be replaced with a link
-    // to {FRONTEND_URL}/{eventSlug}/{formUuid}/{participantUuid}
+    // to {FRONTEND_URL}/{eventSlug}/{formUuid}/{participantEditToken}
     const formLinkRegex =
       /<span[^>]*data-id="\/form_([^"]+)"[^>]*>.*?<\/span>/g;
     content = content.replaceAll(
@@ -239,8 +240,12 @@ export class EmailContentParserService {
           return match; // if form not found, return the original tag
         }
 
+        if (participant.editToken === undefined) {
+          return "";
+        }
+
         const frontendUrl = this.config.getOrThrow<string>("FRONTEND_URL");
-        const formUrl = `${frontendUrl}/${emailTemplate.event.slug}/${form.uuid}/${participant.uuid}`;
+        const formUrl = `${frontendUrl}/${emailTemplate.event.slug}/${form.uuid}/${participant.editToken}`;
         return `<a href="${formUrl}">${this.escapeHtml(form.name)}</a>`;
       },
     );

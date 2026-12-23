@@ -22,15 +22,18 @@ import {
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiConsumes,
+  ApiCreatedResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiTags,
+  ApiTooManyRequestsResponse,
 } from "@nestjs/swagger";
 import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
 
 import { FormSubmitionDto } from "./dto/form-submition.dto";
+import { FileUploadResponseDto } from "./dto/upload-file.dto";
 import { FormsService } from "./forms.service";
 
 /**
@@ -71,6 +74,16 @@ export class FormsPublicController {
   @ApiOperation({ summary: "Upload a single file for a form" })
   @ApiParam({ name: "eventSlug", description: "Event slug of the event" })
   @ApiParam({ name: "id", description: "UUID of the form" })
+  @ApiConsumes("multipart/form-data")
+  @ApiCreatedResponse({
+    description: "File uploaded successfully.",
+    type: FileUploadResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: "File size exceeds maximum or file type is not allowed.",
+  })
+  @ApiNotFoundResponse({ description: "Event or Form not found." })
+  @ApiTooManyRequestsResponse({ description: "Too many upload requests." })
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: MAX_UPLOADS_PER_MINUTE, ttl: 60_000 } })
   @UseInterceptors(FileInterceptor("file"))
@@ -93,12 +106,18 @@ export class FormsPublicController {
   @Post(":id/submit")
   @HttpCode(HttpStatus.OK)
   @UseGuards(TurnstileGuard)
-  @ApiOperation({ summary: "Submit a form for an event" })
+  @ApiOperation({
+    summary: "Submit a form for an event",
+    description:
+      "Registers a new participant on the registration form, or updates attributes of an existing participant (identified by editToken) on other forms. Participant email cannot be changed through public forms.",
+  })
   @ApiParam({ name: "eventSlug", description: "Event slug of the event" })
   @ApiParam({ name: "id", description: "UUID of the form" })
   @ApiConsumes("application/json")
   @ApiOkResponse({ description: "Form submitted successfully." })
-  @ApiNotFoundResponse({ description: "Event or Form not found." })
+  @ApiNotFoundResponse({
+    description: "Event, Form, or Participant (for editToken) not found.",
+  })
   @ApiBadRequestResponse({
     description:
       "Form is closed or invalid, the event is full, GDPR consent or terms acceptance is missing on the registration form, companions are not allowed or exceed the limit, or there are not enough places left for everyone.",

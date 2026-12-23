@@ -12,13 +12,18 @@ describe("EmailContentParserService", () => {
   const attributeUuid = "11111111-1111-4111-8111-111111111111";
   const formUuid = "22222222-2222-4222-8222-222222222222";
   const participantUuid = "33333333-3333-4333-8333-333333333333";
+  const participantEditToken = "edit-token-secret-value";
 
   const config = {
     getOrThrow: jest.fn().mockReturnValue("https://frontend.test"),
   } as unknown as ConfigService;
   const service = new EmailContentParserService(config);
 
-  function parse(content: string, attributeValue = "XL") {
+  function parse(
+    content: string,
+    attributeValue = "XL",
+    overrides: Partial<ParticipantForParsing> = {},
+  ) {
     const template = {
       content,
       event: {
@@ -38,9 +43,11 @@ describe("EmailContentParserService", () => {
     const participant: ParticipantForParsing = {
       uuid: participantUuid,
       email: "person@example.com",
+      editToken: participantEditToken,
       createdAt: new Date("2025-01-01"),
       updatedAt: new Date("2025-01-01"),
       attributes: [{ attributeUuid, value: attributeValue }],
+      ...overrides,
     };
     return service.parseEmailContent(template, participant).html;
   }
@@ -79,9 +86,9 @@ describe("EmailContentParserService", () => {
   });
 
   describe("form link tags", () => {
-    const link = `<a href="https://frontend.test/event-slug/${formUuid}/${participantUuid}">Survey</a>`;
+    const link = `<a href="https://frontend.test/event-slug/${formUuid}/${participantEditToken}">Survey</a>`;
 
-    it("replaces an empty tag with a link", () => {
+    it("replaces an empty tag with a link using editToken", () => {
       const html = parse(`<span data-id="/form_${formUuid}"></span>`);
 
       expect(html).toBe(link);
@@ -93,6 +100,18 @@ describe("EmailContentParserService", () => {
       );
 
       expect(html).toBe(link);
+    });
+
+    it("returns an empty string when participant has no editToken", () => {
+      const html = parse(
+        `<span data-id="/form_${formUuid}">Survey</span>`,
+        "XL",
+        {
+          editToken: undefined,
+        },
+      );
+
+      expect(html).toBe("");
     });
 
     it("keeps the span when the form does not belong to the event", () => {

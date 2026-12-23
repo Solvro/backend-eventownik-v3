@@ -34,38 +34,34 @@ describe("PublicParticipantsController", () => {
 
   describe("findOne", () => {
     it("should return the public participant with listed attributes", async () => {
-      const eventUuid = "event-123";
-      const participantUuid = "part-123";
+      const eventSlug = "event-123";
+      const editToken = "a".repeat(64);
       const attributes = ["attr-1", "attr-2"];
 
-      const expectedResult = { uuid: participantUuid };
+      const expectedResult = { uuid: "part-123" };
       mockParticipantsService.findOnePublic.mockResolvedValue(expectedResult);
 
-      const result = await controller.findOne(
-        eventUuid,
-        participantUuid,
-        attributes,
-      );
+      const result = await controller.findOne(eventSlug, editToken, attributes);
 
       expect(result).toBe(expectedResult);
       expect(mockParticipantsService.findOnePublic).toHaveBeenCalledWith(
-        eventUuid,
-        participantUuid,
+        eventSlug,
+        editToken,
         attributes,
       );
     });
 
     it("should pass empty array if no attributes query parameter is provided", async () => {
-      const eventUuid = "event-123";
-      const participantUuid = "part-123";
+      const eventSlug = "event-123";
+      const editToken = "a".repeat(64);
 
       mockParticipantsService.findOnePublic.mockResolvedValue({});
 
-      await controller.findOne(eventUuid, participantUuid);
+      await controller.findOne(eventSlug, editToken);
 
       expect(mockParticipantsService.findOnePublic).toHaveBeenCalledWith(
-        eventUuid,
-        participantUuid,
+        eventSlug,
+        editToken,
         [],
       );
     });
