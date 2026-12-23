@@ -1,5 +1,5 @@
 import { createHmac, randomInt } from "node:crypto";
-import { generateToken } from "src/common/utils/token.util";
+import { generateToken, hashToken } from "src/common/utils/token.util";
 import { ParticipantsService } from "src/participants/participants.service";
 import { PrismaService } from "src/prisma/prisma.service";
 
@@ -114,7 +114,13 @@ export class ParticipantsAuthService {
 
   // async refresh(): Promise<void> {}
 
-  // async logout(): Promise<void> {}
+  async logout(refreshToken: string): Promise<void> {
+    const hashedToken = hashToken(refreshToken);
+
+    await this.prisma.participantRefreshToken.deleteMany({
+      where: { token: hashedToken },
+    });
+  }
 
   generateLoginCode(): string {
     return randomInt(0, 1_000_000).toString().padStart(6, "0");

@@ -37,6 +37,7 @@ export class ParticipantsJwtStrategy extends PassportStrategy(
   }
 
   async validate(payload: ParticipantJwtPayload): Promise<ParticipantIdentity> {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (payload.typ !== "participant") {
       throw new UnauthorizedException();
     }

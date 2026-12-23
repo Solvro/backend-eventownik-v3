@@ -1,6 +1,4 @@
-import { TokenResponseDto } from "src/auth/dto/token-response.dto";
-
-import { Body, Controller, Post } from "@nestjs/common";
+import { Body, Controller, HttpCode, HttpStatus, Post } from "@nestjs/common";
 import {
   ApiBadRequestResponse,
   ApiOkResponse,
@@ -10,6 +8,8 @@ import {
 } from "@nestjs/swagger";
 
 import { CodeVerificationRequestDTO } from "./dto/code-verification-rquest.dto";
+import { ParticipantLogoutRequestDto } from "./dto/participant-logout-request.dto";
+import { ParticipantLogoutResponseDto } from "./dto/participant-logout-response.dto";
 import { ParticipantTokenResponseDto } from "./dto/participant-token-response.dto";
 import { RequestLoginCodeRequestDTO } from "./dto/request-code-request.dto";
 import { RequestLoginCodeResponseDTO } from "./dto/request-code-response.dto";
@@ -52,7 +52,20 @@ export class ParticipantsAuthController {
 
   // @Post("refresh")
   // async refresh() {}
-  //
-  // @Post("logout")
-  // async logout() {}
+
+  @Post("logout")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Log out from the current device" })
+  @ApiOkResponse({
+    description: "Session revoked",
+    type: ParticipantLogoutResponseDto,
+  })
+  @ApiBadRequestResponse({ description: "Invalid refresh token payload" })
+  async logout(
+    @Body() body: ParticipantLogoutRequestDto,
+  ): Promise<ParticipantLogoutResponseDto> {
+    await this.participantsAuthService.logout(body.refresh_token);
+
+    return { message: "Logged out successfully" };
+  }
 }
