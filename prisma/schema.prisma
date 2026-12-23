@@ -97,8 +97,21 @@ model Event {
   links            EventLink[]
   tickets          Ticket[]
   auditLogs        AuditLog[]
+  qrKey            EventQrKey?
 
   @@map("Events")
+}
+
+model EventQrKey {
+  uuid                String   @id @default(uuid()) @db.Uuid
+  eventUuid           String   @unique @db.Uuid
+  publicKey           String
+  encryptedPrivateKey String
+  createdAt           DateTime @default(now())
+
+  event Event @relation(fields: [eventUuid], references: [uuid], onDelete: Cascade)
+
+  @@map("EventsQrKeys")
 }
 
 enum EventLinkType {
