@@ -1,6 +1,7 @@
 import { MailerService } from "@nestjs-modules/mailer";
 import { Queue } from "bullmq";
 import { randomUUID } from "node:crypto";
+import addressparser from "nodemailer/lib/addressparser";
 import {
   AuditAction,
   AuditEntityType,
@@ -60,6 +61,23 @@ export class EmailDeliveryService {
     participantSnapshot: ParticipantForParsing | undefined,
   ): string | null {
     return participantSnapshot == null ? participantUuid : null;
+  }
+
+  private senderFor(
+    eventName: string,
+  ): string | { name: string; address: string } | undefined {
+    const smtpFrom = this.config.get<string>("SMTP_FROM");
+    if (smtpFrom == null) {
+      return undefined;
+    }
+
+    const address = addressparser(smtpFrom, { flatten: true }).at(0)?.address;
+    const name = eventName.trim();
+    if (address == null || address === "" || name === "") {
+      return smtpFrom;
+    }
+
+    return { name, address };
   }
 
   private async markStatus(
@@ -163,16 +181,14 @@ export class EmailDeliveryService {
         participant,
       );
 
+      const sender = this.senderFor(emailTemplate.event.name);
       await this.mailerService.sendMail({
         to: participant.email,
         subject: emailTemplate.name,
         html: parsedContent.html,
         attachments: parsedContent.attachments,
-        from: this.config.get<string>("SMTP_FROM") ?? undefined,
-        replyTo:
-          emailTemplate.event.contactEmail ??
-          this.config.get<string>("SMTP_FROM") ??
-          undefined,
+        from: sender,
+        replyTo: emailTemplate.event.contactEmail ?? sender,
       });
 
       await this.markStatus(statusUuid, EmailStatus.sent);
@@ -278,16 +294,14 @@ export class EmailDeliveryService {
       participant,
     );
 
+    const sender = this.senderFor(emailTemplate.event.name);
     await this.mailerService.sendMail({
       to: targetEmail,
       subject: `[TEST] ${emailTemplate.name}`,
       html: parsedContent.html,
       attachments: parsedContent.attachments,
-      from: this.config.get<string>("SMTP_FROM") ?? undefined,
-      replyTo:
-        emailTemplate.event.contactEmail ??
-        this.config.get<string>("SMTP_FROM") ??
-        undefined,
+      from: sender,
+      replyTo: emailTemplate.event.contactEmail ?? sender,
     });
   }
 

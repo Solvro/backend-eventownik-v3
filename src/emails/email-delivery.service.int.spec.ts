@@ -50,14 +50,14 @@ describe("EmailDeliveryService (integration)", () => {
 
   const mockConfigService = {
     get: jest.fn((key: string) =>
-      key === "SMTP_FROM" ? "test@example.com" : undefined,
+      key === "SMTP_FROM" ? "Eventownik <test@example.com>" : undefined,
     ),
     getOrThrow: jest.fn((key: string) => {
       if (key === "FRONTEND_URL") {
         return "http://localhost:3000";
       }
       if (key === "SMTP_FROM") {
-        return "test@example.com";
+        return "Eventownik <test@example.com>";
       }
       throw new Error(`Unexpected config key requested in test: ${key}`);
     }),
@@ -278,6 +278,29 @@ describe("EmailDeliveryService (integration)", () => {
           html: expect.stringContaining(linkOf(companion)) as string,
         }),
       );
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // sender
+  // ---------------------------------------------------------------------------
+
+  describe("sender", () => {
+    it("shows each event's own name on its emails", async () => {
+      for (const name of ["Funny cat images", "Funnier cat images"]) {
+        const event = await createEvent({ name });
+        const template = await createEmailTemplate(event.uuid);
+        const participant = await createParticipant(event.uuid);
+
+        await deliver(template.uuid, participant.uuid);
+
+        expect(mockMailerService.sendMail).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            to: participant.email,
+            from: { name, address: "test@example.com" },
+          }),
+        );
+      }
     });
   });
 
