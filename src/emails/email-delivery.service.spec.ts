@@ -12,6 +12,7 @@ import { ConfigService } from "@nestjs/config";
 import type { TestingModule } from "@nestjs/testing";
 import { Test } from "@nestjs/testing";
 
+import { EmailAttachmentsService } from "./email-attachments.service";
 import { EmailContentParserService } from "./email-content-parser.service";
 import { EmailDeliveryService } from "./email-delivery.service";
 import { EMAIL_QUEUE_NAME } from "./emails.constants";
@@ -56,14 +57,23 @@ describe("EmailDeliveryService", () => {
     get: jest.fn(),
   };
 
+  const mockEmailAttachments = {
+    getMailAttachments: jest.fn(),
+  };
+
   const mockContentParser = {
     parseEmailContent: jest.fn(),
   };
 
   beforeEach(async () => {
+    mockEmailAttachments.getMailAttachments.mockResolvedValue([]);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         EmailDeliveryService,
+        {
+          provide: EmailAttachmentsService,
+          useValue: mockEmailAttachments,
+        },
         {
           provide: AuditLogService,
           useValue: { record: jest.fn(), fieldChanges: () => [] },

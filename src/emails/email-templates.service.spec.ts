@@ -11,6 +11,7 @@ import { Test } from "@nestjs/testing";
 import type { CreateEmailDto } from "./dto/create-email.dto";
 import type { EmailListingDto } from "./dto/email-listing.dto";
 import type { UpdateEmailDto } from "./dto/update-email.dto";
+import { EmailAttachmentsService } from "./email-attachments.service";
 import { EmailTemplatesService } from "./email-templates.service";
 
 const ACTOR: AuditActor = {
@@ -52,8 +53,21 @@ describe("EmailTemplatesService", () => {
       providers: [
         EmailTemplatesService,
         {
+          provide: EmailAttachmentsService,
+          useValue: {
+            findForEmail: jest.fn().mockResolvedValue([]),
+            copyFiles: jest.fn().mockResolvedValue([]),
+            createForEmail: jest.fn().mockResolvedValue([]),
+            deleteFiles: jest.fn(),
+          },
+        },
+        {
           provide: AuditLogService,
-          useValue: { record: jest.fn(), fieldChanges: () => [] },
+          useValue: {
+            record: jest.fn(),
+            fieldChanges: () => [],
+            listChange: () => [],
+          },
         },
         {
           provide: PrismaService,
@@ -266,6 +280,7 @@ describe("EmailTemplatesService", () => {
         order: 0,
         createdAt: new Date("2025-02-22T19:13:10.471Z"),
         updatedAt: new Date("2025-02-22T19:13:10.471Z"),
+        attachments: [],
       };
       const expectedOutput = {
         id: mockEmailId,
@@ -277,6 +292,7 @@ describe("EmailTemplatesService", () => {
         order: 0,
         createdAt: "2025-02-22T19:13:10.471Z",
         updatedAt: "2025-02-22T19:13:10.471Z",
+        attachments: [],
       };
 
       mockPrismaService.emailTemplate.findFirst.mockResolvedValue(
@@ -290,6 +306,7 @@ describe("EmailTemplatesService", () => {
           uuid: mockEmailId,
           eventUuid: mockEventId,
         },
+        include: { attachments: { orderBy: { createdAt: "asc" } } },
       });
       expect(result).toEqual(expectedOutput);
     });
@@ -356,6 +373,7 @@ describe("EmailTemplatesService", () => {
         eventId: mockEventId,
         createdAt: "2025-02-22T19:13:10.471Z",
         updatedAt: "2025-02-22T19:13:10.471Z",
+        attachments: [],
       });
     });
     it("should throw NotFoundException when event with provided eventId does not exist.", async () => {
