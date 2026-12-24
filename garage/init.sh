@@ -5,7 +5,7 @@ set -eu
 
 ACCESS_KEY="${S3_ACCESS_KEY:-GK0123456789abcdef01234567}"
 SECRET_KEY="${S3_SECRET_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}"
-BUCKETS="${S3_BUCKETS:-events forms}"
+BUCKETS="${S3_BUCKETS:-events forms email-attachments}"
 
 garage() {
   docker compose exec -T garage /garage "$@"

@@ -8,7 +8,11 @@ import type { AuditActor } from "src/audit-log/audit-log.types";
 import { PageMetaDto } from "src/common/dto/page-meta.dto";
 import { PageDto } from "src/common/dto/page.dto";
 import { parseSortInput } from "src/common/utils/prisma.utility";
-import { EmailTemplate, Prisma } from "src/generated/prisma/client";
+import {
+  EmailAttachment,
+  EmailTemplate,
+  Prisma,
+} from "src/generated/prisma/client";
 import { EmailStatus, EmailTrigger } from "src/generated/prisma/enums";
 import { PrismaService } from "src/prisma/prisma.service";
 
@@ -20,11 +24,13 @@ import {
 
 import { CreateEmailDto } from "./dto/create-email.dto";
 import { DuplicateEmailDto } from "./dto/duplicate-email.dto";
+import { EmailAttachmentDto } from "./dto/email-attachment.dto";
 import { EmailCompleteElementDto } from "./dto/email-complete-element.dto";
 import { EmailListElementDto } from "./dto/email-list-element.dto";
 import { EmailListingDto } from "./dto/email-listing.dto";
 import { EmailResponseDto } from "./dto/email-response.dto";
 import { UpdateEmailDto } from "./dto/update-email.dto";
+import { EmailAttachmentsService } from "./email-attachments.service";
 
 interface StatusCounts {
   failedCount: number;
@@ -35,12 +41,41 @@ interface StatusCounts {
 const AUDITED_EMAIL_FIELDS = ["name", "trigger", "triggerConfig", "order"];
 const OPAQUE_EMAIL_FIELDS = ["content", "schema"];
 
+function toAttachmentDto(attachment: EmailAttachment): EmailAttachmentDto {
+  return {
+    id: attachment.uuid,
+    name: attachment.originalName,
+    mimeType: attachment.mimeType,
+    size: attachment.size,
+  };
+}
+
 @Injectable()
 export class EmailTemplatesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLog: AuditLogService,
+    private readonly emailAttachments: EmailAttachmentsService,
   ) {}
+
+  private toEmailResponse(
+    emailTemplate: EmailTemplate,
+    attachments: EmailAttachment[],
+  ): EmailResponseDto {
+    return {
+      id: emailTemplate.uuid,
+      name: emailTemplate.name,
+      content: emailTemplate.content,
+      trigger: emailTemplate.trigger,
+      triggerConfig: emailTemplate.triggerConfig,
+      order: emailTemplate.order,
+      eventId: emailTemplate.eventUuid,
+      schema: emailTemplate.schema,
+      createdAt: emailTemplate.createdAt.toISOString(),
+      updatedAt: emailTemplate.updatedAt.toISOString(),
+      attachments: attachments.map((attachment) => toAttachmentDto(attachment)),
+    };
+  }
 
   private async recordEmailAudit(
     tx: Prisma.TransactionClient,
@@ -53,15 +88,29 @@ export class EmailTemplatesService {
         | typeof AuditAction.EmailTemplateDeleted;
       before: EmailTemplate | null;
       after: EmailTemplate | null;
+      attachmentsBefore?: EmailAttachment[];
+      attachmentsAfter?: EmailAttachment[];
       correlationId?: string;
     },
   ) {
-    const changes = this.auditLog.fieldChanges(
-      change.before,
-      change.after,
-      AUDITED_EMAIL_FIELDS,
-      OPAQUE_EMAIL_FIELDS,
-    );
+    const toAttachmentReferences = (attachments: EmailAttachment[] = []) =>
+      attachments.map(({ uuid, originalName }) => ({
+        uuid,
+        name: originalName,
+      }));
+    const changes = [
+      ...this.auditLog.fieldChanges(
+        change.before,
+        change.after,
+        AUDITED_EMAIL_FIELDS,
+        OPAQUE_EMAIL_FIELDS,
+      ),
+      ...this.auditLog.listChange(
+        "attachments",
+        toAttachmentReferences(change.attachmentsBefore),
+        toAttachmentReferences(change.attachmentsAfter),
+      ),
+    ];
     if (changes.length === 0) {
       return;
     }
@@ -112,24 +161,23 @@ export class EmailTemplatesService {
         },
       });
 
+      const attachments =
+        query.attachmentIds == null
+          ? []
+          : await this.emailAttachments.setForEmail(
+              tx,
+              emailTemplate.uuid,
+              query.attachmentIds,
+            );
+
       await this.recordEmailAudit(tx, eventUuid, actor, {
         action: AuditAction.EmailTemplateCreated,
         before: null,
         after: emailTemplate,
+        attachmentsAfter: attachments,
       });
 
-      return {
-        id: emailTemplate.uuid,
-        name: emailTemplate.name,
-        content: emailTemplate.content,
-        trigger: emailTemplate.trigger,
-        triggerConfig: emailTemplate.triggerConfig,
-        order: emailTemplate.order,
-        eventId: emailTemplate.eventUuid,
-        schema: emailTemplate.schema,
-        createdAt: emailTemplate.createdAt.toISOString(),
-        updatedAt: emailTemplate.updatedAt.toISOString(),
-      };
+      return this.toEmailResponse(emailTemplate, attachments);
     });
   }
 
@@ -263,6 +311,7 @@ export class EmailTemplatesService {
         uuid: emailUuid,
         eventUuid,
       },
+      include: { attachments: { orderBy: { createdAt: "asc" } } },
     });
 
     if (emailTemplate === null) {
@@ -280,6 +329,9 @@ export class EmailTemplatesService {
       order: emailTemplate.order,
       createdAt: emailTemplate.createdAt.toISOString(),
       updatedAt: emailTemplate.updatedAt.toISOString(),
+      attachments: emailTemplate.attachments.map((attachment) =>
+        toAttachmentDto(attachment),
+      ),
     };
 
     return formattedResponse;
@@ -291,7 +343,7 @@ export class EmailTemplatesService {
     query: UpdateEmailDto,
     actor: AuditActor,
   ): Promise<EmailResponseDto> {
-    return this.prisma.$transaction(async (tx) => {
+    const { response, removed } = await this.prisma.$transaction(async (tx) => {
       const existingEmail = await tx.emailTemplate.findFirst({
         where: {
           uuid: emailUuid,
@@ -326,28 +378,45 @@ export class EmailTemplatesService {
             query.triggerConfig ?? (triggerChanged ? {} : undefined),
           schema: query.schema === null ? Prisma.DbNull : query.schema,
           order: query.order,
+          // Prisma skips an update without any field, and with it the row lock needed below
+          updatedAt: query.attachmentIds == null ? undefined : new Date(),
         },
       });
+
+      // Has to stay after the template update: its row lock makes concurrent updates wait,
+      // so both see the final list of attachments
+      const attachmentsBefore = await this.emailAttachments.findForEmail(
+        tx,
+        emailUuid,
+      );
+      const attachments =
+        query.attachmentIds == null
+          ? attachmentsBefore
+          : await this.emailAttachments.setForEmail(
+              tx,
+              emailUuid,
+              query.attachmentIds,
+            );
 
       await this.recordEmailAudit(tx, eventUuid, actor, {
         action: AuditAction.EmailTemplateUpdated,
         before: existingEmail,
         after: emailTemplate,
+        attachmentsBefore,
+        attachmentsAfter: attachments,
       });
 
+      const keptUuids = new Set(attachments.map(({ uuid }) => uuid));
       return {
-        id: emailTemplate.uuid,
-        name: emailTemplate.name,
-        content: emailTemplate.content,
-        trigger: emailTemplate.trigger,
-        triggerConfig: emailTemplate.triggerConfig,
-        order: emailTemplate.order,
-        eventId: emailTemplate.eventUuid,
-        schema: emailTemplate.schema,
-        createdAt: emailTemplate.createdAt.toISOString(),
-        updatedAt: emailTemplate.updatedAt.toISOString(),
+        response: this.toEmailResponse(emailTemplate, attachments),
+        removed: attachmentsBefore.filter(({ uuid }) => !keptUuids.has(uuid)),
       };
     });
+
+    // After the commit, a rolled back update must not lose its files
+    await this.emailAttachments.deleteFiles(removed);
+
+    return response;
   }
 
   private async validateTriggerConfig(
@@ -450,7 +519,7 @@ export class EmailTemplatesService {
     emailUuid: string,
     actor: AuditActor,
   ): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+    const attachments = await this.prisma.$transaction(async (tx) => {
       const existingEmail = await tx.emailTemplate.findFirst({
         where: {
           uuid: emailUuid,
@@ -460,6 +529,11 @@ export class EmailTemplatesService {
       if (existingEmail == null) {
         throw new NotFoundException("Email template or event does not exist");
       }
+
+      const attachmentsBefore = await this.emailAttachments.findForEmail(
+        tx,
+        emailUuid,
+      );
 
       await tx.emailTemplate.delete({
         where: {
@@ -471,8 +545,14 @@ export class EmailTemplatesService {
         action: AuditAction.EmailTemplateDeleted,
         before: existingEmail,
         after: null,
+        attachmentsBefore,
       });
+
+      return attachmentsBefore;
     });
+
+    // The cascade removes only the database rows
+    await this.emailAttachments.deleteFiles(attachments);
   }
 
   async duplicate(
@@ -481,50 +561,54 @@ export class EmailTemplatesService {
     query: DuplicateEmailDto,
     actor: AuditActor,
   ): Promise<EmailResponseDto> {
-    return this.prisma.$transaction(async (tx) => {
-      const sourceEmail = await tx.emailTemplate.findFirst({
-        where: { uuid: emailUuid, eventUuid },
-      });
-      if (sourceEmail == null) {
-        throw new NotFoundException("Email template or event does not exist");
-      }
+    // Copied before the transaction, so it does not stay open during S3 requests
+    const copies = await this.emailAttachments.copyFiles(eventUuid, emailUuid);
 
-      const emailTemplate = await tx.emailTemplate.create({
-        data: {
-          name: query.name ?? `${sourceEmail.name} - copy`,
-          content: sourceEmail.content,
-          trigger: sourceEmail.trigger,
-          triggerConfig:
-            sourceEmail.triggerConfig == null
-              ? {}
-              : (sourceEmail.triggerConfig as Prisma.InputJsonValue),
-          schema:
-            sourceEmail.schema == null
-              ? Prisma.JsonNull
-              : (sourceEmail.schema as Prisma.InputJsonValue),
-          order: sourceEmail.order,
-          eventUuid,
-        },
-      });
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const sourceEmail = await tx.emailTemplate.findFirst({
+          where: { uuid: emailUuid, eventUuid },
+        });
+        if (sourceEmail == null) {
+          throw new NotFoundException("Email template or event does not exist");
+        }
 
-      await this.recordEmailAudit(tx, eventUuid, actor, {
-        action: AuditAction.EmailTemplateCreated,
-        before: null,
-        after: emailTemplate,
-      });
+        const emailTemplate = await tx.emailTemplate.create({
+          data: {
+            name: query.name ?? `${sourceEmail.name} - copy`,
+            content: sourceEmail.content,
+            trigger: sourceEmail.trigger,
+            triggerConfig:
+              sourceEmail.triggerConfig == null
+                ? {}
+                : (sourceEmail.triggerConfig as Prisma.InputJsonValue),
+            schema:
+              sourceEmail.schema == null
+                ? Prisma.JsonNull
+                : (sourceEmail.schema as Prisma.InputJsonValue),
+            order: sourceEmail.order,
+            eventUuid,
+          },
+        });
 
-      return {
-        id: emailTemplate.uuid,
-        name: emailTemplate.name,
-        content: emailTemplate.content,
-        trigger: emailTemplate.trigger,
-        triggerConfig: emailTemplate.triggerConfig,
-        order: emailTemplate.order,
-        eventId: emailTemplate.eventUuid,
-        schema: emailTemplate.schema,
-        createdAt: emailTemplate.createdAt.toISOString(),
-        updatedAt: emailTemplate.updatedAt.toISOString(),
-      };
-    });
+        const attachments = await this.emailAttachments.createForEmail(
+          tx,
+          emailTemplate.uuid,
+          copies,
+        );
+
+        await this.recordEmailAudit(tx, eventUuid, actor, {
+          action: AuditAction.EmailTemplateCreated,
+          before: null,
+          after: emailTemplate,
+          attachmentsAfter: attachments,
+        });
+
+        return this.toEmailResponse(emailTemplate, attachments);
+      });
+    } catch (error) {
+      await this.emailAttachments.deleteFiles(copies);
+      throw error;
+    }
   }
 }

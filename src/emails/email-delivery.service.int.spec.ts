@@ -15,6 +15,7 @@ import {
   EmailTrigger,
 } from "src/generated/prisma/enums";
 import { PrismaService } from "src/prisma/prisma.service";
+import { StorageService } from "src/storage/storage.service";
 
 import { getQueueToken } from "@nestjs/bullmq";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
@@ -22,6 +23,7 @@ import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
 import type { TestingModule } from "@nestjs/testing";
 
+import { EmailAttachmentsService } from "./email-attachments.service";
 import { EmailContentParserService } from "./email-content-parser.service";
 import { EmailDeliveryService } from "./email-delivery.service";
 import { EMAIL_QUEUE_NAME } from "./emails.constants";
@@ -59,6 +61,9 @@ describe("EmailDeliveryService (integration)", () => {
       if (key === "SMTP_FROM") {
         return "test@example.com";
       }
+      if (key.startsWith("EMAIL_ATTACHMENT_") || key.startsWith("S3_BUCKET_")) {
+        return "";
+      }
       throw new Error(`Unexpected config key requested in test: ${key}`);
     }),
   };
@@ -71,6 +76,8 @@ describe("EmailDeliveryService (integration)", () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         EmailDeliveryService,
+        EmailAttachmentsService,
+        { provide: StorageService, useValue: {} },
         EmailContentParserService,
         PrismaService,
         AuditLogService,

@@ -32,6 +32,8 @@ Garage needs a one-time setup (layout, access key, buckets). Run it once after t
 ./garage/init.sh
 ```
 
+The script is safe to run again. Do that when a new bucket is added to it (e.g. `email-attachments`).
+
 You can start only what you need, e.g. `docker compose up -d postgres-test` if you only run tests.
 
 ## 3. Configure environment
