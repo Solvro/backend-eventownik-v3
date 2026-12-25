@@ -183,6 +183,42 @@ describe("QrService (integration)", () => {
     ).toBe(true);
   });
 
+  // Postgres matches UUIDs in any letter case, the key encryption and the code do not.
+  describe("with uppercase UUIDs from the caller", () => {
+    it("creates a key that can still issue codes", async () => {
+      const event = await createEvent();
+      const participant = await createParticipant(event.uuid);
+
+      await service.getPublicKey(event.uuid.toUpperCase());
+      const { qr } = await service.issue(participant.uuid);
+
+      expect(await service.verify(event.uuid, qr)).toMatchObject({
+        valid: true,
+      });
+    });
+
+    it("verifies a code of the event", async () => {
+      const event = await createEvent();
+      const participant = await createParticipant(event.uuid);
+      const { qr } = await service.issue(participant.uuid);
+
+      expect(await service.verify(event.uuid.toUpperCase(), qr)).toMatchObject({
+        valid: true,
+      });
+    });
+
+    it("issues a code with the UUID stored in the database", async () => {
+      const event = await createEvent();
+      const participant = await createParticipant(event.uuid);
+
+      const { qr } = await service.issue(participant.uuid.toUpperCase());
+
+      expect(await service.verify(event.uuid, qr)).toMatchObject({
+        payload: { participantUuid: participant.uuid },
+      });
+    });
+  });
+
   it("throws NotFoundException for an unknown participant or event", async () => {
     await expect(service.issue(randomUUID())).rejects.toThrow(
       NotFoundException,
