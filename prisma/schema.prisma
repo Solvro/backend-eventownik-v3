@@ -463,3 +463,37 @@ model AuditLog {
   @@index([eventUuid, entityUuid])
   @@map("AuditLogs")
 }
+
+model ParticipantLoginCode {
+  email     String   @id
+  codeHash  String
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
+  expiresAt DateTime @map("expires_at")
+
+  @@map("ParticipantLoginCodes")
+}
+
+model ParticipantAccount {
+  uuid      String   @id @default(uuid()) @db.Uuid
+  email     String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+
+  refreshTokens ParticipantRefreshToken[]
+
+  @@map("ParticipantAccounts")
+}
+
+model ParticipantRefreshToken {
+  uuid        String   @id @default(uuid()) @db.Uuid
+  accountUuid String   @db.Uuid
+  token       String   @unique
+  createdAt   DateTime @default(now()) @map("created_at")
+  expiresAt   DateTime @map("expires_at")
+
+  account ParticipantAccount @relation(fields: [accountUuid], references: [uuid], onDelete: Cascade)
+
+  @@index(fields: [accountUuid])
+  @@index(fields: [expiresAt])
+  @@map("ParticipantRefreshTokens")
+}

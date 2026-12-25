@@ -22,6 +22,7 @@ import { EventsModule } from "./events/events.module";
 import { FormsModule } from "./forms/forms.module";
 import { ImportExportModule } from "./import-export/import-export.module";
 import { OrganizersModule } from "./organizers/organizers.module";
+import { ParticipantsAuthModule } from "./participants-auth/participants-auth.module";
 import { ParticipantsModule } from "./participants/participants.module";
 import { PrismaModule } from "./prisma/prisma.module";
 import { ReportsModule } from "./reports/reports.module";
@@ -49,6 +50,10 @@ import { TicketsModule } from "./tickets/tickets.module";
         JWT_SECRET: Joi.string().required(),
         JWT_EXPIRES_IN: Joi.string().default("60m"),
         REFRESH_TOKEN_TTL_DAYS: Joi.number().required().default(3),
+        OTP_SECRET: Joi.string().required(),
+        PARTICIPANT_JWT_SECRET: Joi.string().required(),
+        PARTICIPANT_JWT_EXPIRES_IN: Joi.string().default("60m"),
+        PARTICIPANT_REFRESH_TOKEN_TTL_DAYS: Joi.number().default(90),
         PORT: Joi.number().default(3000),
         REDIS_HOST: Joi.string().required(),
         REDIS_PORT: Joi.number().required(),
@@ -134,6 +139,7 @@ import { TicketsModule } from "./tickets/tickets.module";
     ReportsModule,
     StorageModule,
     TicketsModule,
+    ParticipantsAuthModule,
   ],
   controllers: [AppController],
   providers: [AppService],
