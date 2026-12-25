@@ -7,6 +7,7 @@ import {
   IsUUID,
   ValidateNested,
 } from "class-validator";
+import { NormalizedEmail } from "src/common/decorators/normalized-email.decorator";
 
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
@@ -33,6 +34,7 @@ export class ParticipantCreateDto {
     description: "Email of the participant",
     example: "participant@example.com",
   })
+  @NormalizedEmail()
   @IsEmail()
   @IsNotEmpty()
   email: string;
