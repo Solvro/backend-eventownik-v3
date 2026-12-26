@@ -410,8 +410,10 @@ describe("EmailDeliveryService (integration)", () => {
       expect(sendMailArguments.html).toContain("attendee@example.com");
       expect(sendMailArguments.html).toContain("XL");
       expect(sendMailArguments.html).toContain(
-        `http://localhost:3000/${event.slug}/${form.uuid}/${participant.uuid}`,
+        `http://localhost:3000/${event.slug}/${form.uuid}/${participant.editToken}`,
       );
+      expect(sendMailArguments.html).not.toContain(participant.uuid);
+      expect(sendMailArguments.html).not.toContain(participant.ticketToken);
       expect(sendMailArguments.html).not.toContain("mention");
       expect(sendMailArguments.replyTo).toBe("organizer@example.com");
 
@@ -469,10 +471,13 @@ describe("EmailDeliveryService (integration)", () => {
 
     it("uses the provided snapshot instead of querying the (now deleted) participant row", async () => {
       const event = await createEvent();
+      const form = await createForm(event.uuid, { name: "Feedback form" });
       const participant = await createParticipant(event.uuid, {
         email: "deleted@example.com",
       });
-      const template = await createEmailTemplate(event.uuid);
+      const template = await createEmailTemplate(event.uuid, {
+        content: `<p>Goodbye</p><p><span data-id="/form_${form.uuid}">Form</span></p>`,
+      });
       const snapshot = {
         uuid: participant.uuid,
         email: participant.email,
@@ -493,9 +498,12 @@ describe("EmailDeliveryService (integration)", () => {
       );
 
       const [sendMailArguments] = mockMailerService.sendMail.mock.calls[0] as [
-        { to: string },
+        { to: string; html: string },
       ];
       expect(sendMailArguments.to).toBe("deleted@example.com");
+      expect(sendMailArguments.html).toBe("<p>Goodbye</p><p></p>");
+      expect(sendMailArguments.html).not.toContain("undefined");
+      expect(sendMailArguments.html).not.toContain(participant.uuid);
     });
   });
 
@@ -618,8 +626,9 @@ describe("EmailDeliveryService (integration)", () => {
 
     it("sends using a placeholder participant when no participantUuid is given", async () => {
       const event = await createEvent({ name: "No Participant Event" });
+      const form = await createForm(event.uuid, { name: "Feedback form" });
       const template = await createEmailTemplate(event.uuid, {
-        content: `<p><span data-id="/event_name"></span></p>`,
+        content: `<p><span data-id="/event_name"></span></p><p><span data-id="/form_${form.uuid}">Form</span></p>`,
       });
 
       await service.sendTestEmail(
@@ -633,6 +642,9 @@ describe("EmailDeliveryService (integration)", () => {
       ];
       expect(sendMailArguments.to).toBe("tester@example.com");
       expect(sendMailArguments.html).toContain("No Participant Event");
+      expect(sendMailArguments.html).toContain(
+        `http://localhost:3000/${event.slug}/${form.uuid}/test-edit-token`,
+      );
     });
 
     it("throws BadRequestException when the given participant does not belong to the event", async () => {

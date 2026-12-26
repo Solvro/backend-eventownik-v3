@@ -290,6 +290,7 @@ model Participant {
   email       String
   eventUuid   String   @db.Uuid
   ticketToken String   @unique @default(dbgenerated("replace((gen_random_uuid())::text || (gen_random_uuid())::text, '-', '')"))
+  editToken   String   @unique @default(dbgenerated("replace((gen_random_uuid())::text || (gen_random_uuid())::text, '-', '')"))
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   /// Set when the participant was registered as a companion of another participant

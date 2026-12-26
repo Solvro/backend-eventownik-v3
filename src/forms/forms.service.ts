@@ -1043,11 +1043,25 @@ export class FormsService {
         );
       } else if (
         !isRegistrationForm &&
-        submissionData.participantId === undefined
+        submissionData.editToken === undefined
       ) {
         throw new BadRequestException(
-          `Participant UUID is required for non-registration forms`,
+          `Participant edit token is required for non-registration forms`,
         );
+      }
+
+      let existingParticipant: { uuid: string } | null = null;
+      if (!isRegistrationForm && submissionData.editToken !== undefined) {
+        existingParticipant = await prisma.participant.findFirst({
+          where: {
+            editToken: submissionData.editToken,
+            eventUuid: event.uuid,
+          },
+          select: { uuid: true },
+        });
+        if (existingParticipant == null) {
+          throw new NotFoundException("Participant not found in this event");
+        }
       }
 
       const hasTerms = event.links.length > 0;
@@ -1089,7 +1103,7 @@ export class FormsService {
           where: {
             uuid: { in: companionIds as string[] },
             eventUuid: event.uuid,
-            companionOfUuid: submissionData.participantId,
+            companionOfUuid: existingParticipant?.uuid,
           },
         });
         if (ownCompanionsCount !== companionIds.length) {
@@ -1177,23 +1191,22 @@ export class FormsService {
         attributes: submissionData.attributes,
         participantId: isRegistrationForm
           ? undefined
-          : submissionData.participantId,
+          : existingParticipant?.uuid,
         joinedBlockIds,
       });
 
-      if (!isRegistrationForm && submissionData.participantId !== undefined) {
+      if (!isRegistrationForm && existingParticipant !== null) {
         const updated = await this.participantService.update(
           event.uuid,
-          submissionData.participantId,
+          existingParticipant.uuid,
           {
-            email: submissionData.email,
             participantAttributes: this.toParticipantAttributes(mainAttributes),
           } satisfies ParticipantUpdateDto,
           {
             trustedFileValues: true,
             actor: {
               type: LogTrigger.PARTICIPANT,
-              uuid: submissionData.participantId,
+              uuid: existingParticipant.uuid,
             },
             tx: prisma,
             afterCommit,
@@ -1226,7 +1239,7 @@ export class FormsService {
                 trustedFileValues: true,
                 actor: {
                   type: LogTrigger.PARTICIPANT,
-                  uuid: submissionData.participantId,
+                  uuid: existingParticipant.uuid,
                   name: updated.email,
                 },
                 tx: prisma,
