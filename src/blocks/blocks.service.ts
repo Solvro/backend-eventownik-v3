@@ -4,6 +4,8 @@ import {
 } from "src/audit-log/audit-log.constants";
 import { AuditLogService } from "src/audit-log/audit-log.service";
 import type { AuditActor } from "src/audit-log/audit-log.types";
+import { PageMetaDto } from "src/common/dto/page-meta.dto";
+import { PageDto } from "src/common/dto/page.dto";
 import { Prisma } from "src/generated/prisma/client";
 import { ParticipantsService } from "src/participants/participants.service";
 import { PrismaService } from "src/prisma/prisma.service";
@@ -14,10 +16,12 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 
+import { BlockParticipantsListingDto } from "./dto/block-participants-listing.dto";
 import { BlockWithParticipantCount } from "./dto/block-with-participant-count.dto";
 import { CreateBlockDto } from "./dto/create-block.dto";
 import { DuplicateBlockDto } from "./dto/duplicate-block.dto";
 import { UpdateBlockDto } from "./dto/update-block.dto";
+import { BlockParticipant } from "./entities/block-participant.entity";
 import { Block } from "./entities/block.entity";
 
 const AUDITED_BLOCK_FIELDS = [
@@ -309,6 +313,82 @@ export class BlocksService {
     }
 
     return block;
+  }
+
+  async findBlockParticipants(
+    eventId: string,
+    attributeId: string,
+    blockId: string,
+    query: BlockParticipantsListingDto,
+  ): Promise<PageDto<BlockParticipant>> {
+    await this.checkAttributeExists(eventId, attributeId);
+
+    const blocks = await this.prisma.block.findMany({
+      where: { attributeUuid: attributeId },
+      select: { uuid: true, parentUuid: true },
+    });
+
+    if (!blocks.some((block) => block.uuid === blockId)) {
+      throw new NotFoundException(`Block with UUID ${blockId} not found`);
+    }
+
+    const childrenByParent = new Map<string, string[]>();
+    for (const block of blocks) {
+      if (block.parentUuid === null) {
+        continue;
+      }
+      const siblings = childrenByParent.get(block.parentUuid);
+      if (siblings === undefined) {
+        childrenByParent.set(block.parentUuid, [block.uuid]);
+      } else {
+        siblings.push(block.uuid);
+      }
+    }
+
+    const subtreeBlockIds: string[] = [];
+    const visited = new Set<string>();
+    const stack: string[] = [blockId];
+    while (stack.length > 0) {
+      const current = stack.pop();
+      if (current === undefined || visited.has(current)) {
+        continue;
+      }
+      visited.add(current);
+      subtreeBlockIds.push(current);
+      const children = childrenByParent.get(current);
+      if (children !== undefined) {
+        stack.push(...children);
+      }
+    }
+
+    const where: Prisma.ParticipantWhereInput = {
+      eventUuid: eventId,
+      attributes: {
+        some: {
+          attributeUuid: attributeId,
+          OR: subtreeBlockIds.flatMap((uuid) => [
+            { value: { array_contains: uuid } },
+            { value: { equals: uuid } },
+          ]),
+        },
+      },
+    };
+
+    const [itemCount, participants] = await this.prisma.$transaction([
+      this.prisma.participant.count({ where }),
+      this.prisma.participant.findMany({
+        where,
+        skip: query.skip,
+        take: query.take,
+        orderBy: [{ email: "asc" }, { uuid: "asc" }],
+        select: { uuid: true, email: true },
+      }),
+    ]);
+
+    return new PageDto(
+      participants,
+      new PageMetaDto({ pageOptionsDto: query, itemCount }),
+    );
   }
 
   async update(

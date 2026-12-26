@@ -11,6 +11,7 @@ import type { TestingModule } from "@nestjs/testing";
 import { Test } from "@nestjs/testing";
 
 import { BlocksService } from "./blocks.service";
+import { BlockParticipantsListingDto } from "./dto/block-participants-listing.dto";
 import type { BlockWithParticipantCount } from "./dto/block-with-participant-count.dto";
 
 const ACTOR: AuditActor = {
@@ -33,6 +34,12 @@ function findNodeByUuid(
     }
   }
   return undefined;
+}
+
+function makeListingQuery(
+  overrides: Partial<Pick<BlockParticipantsListingDto, "page" | "take">> = {},
+): BlockParticipantsListingDto {
+  return Object.assign(new BlockParticipantsListingDto(), overrides);
 }
 
 describe("BlocksService (integration)", () => {
@@ -125,15 +132,19 @@ describe("BlocksService (integration)", () => {
     event: Event,
     attribute: Attribute,
     value: string[] | Prisma.InputJsonValue | typeof Prisma.JsonNull,
+    email?: string,
   ) {
-    await prisma.participant.create({
+    return prisma.participant.create({
       data: {
-        email: `${Math.random().toString(36).slice(2)}@blocks-capacity.local`,
+        email:
+          email ??
+          `${Math.random().toString(36).slice(2)}@blocks-capacity.local`,
         eventUuid: event.uuid,
         attributes: {
           create: { attributeUuid: attribute.uuid, value },
         },
       },
+      select: { uuid: true, email: true },
     });
   }
 
@@ -466,6 +477,309 @@ describe("BlocksService (integration)", () => {
       expect(rejected.length).toBe(1);
     });
   });
+  describe("findBlockParticipants", () => {
+    it("returns paginated participants ordered by email ASC, uuid ASC for a leaf block (both limited and unlimited)", async () => {
+      const { event, attribute, root } = await createBlockAttribute();
+      const unlimited = await createBlock(attribute, root, null, 1);
+      const limited = await createBlock(attribute, root, 5, 2);
+
+      const pC = await signUpParticipantWithValue(
+        event,
+        attribute,
+        [unlimited.uuid],
+        "c@blocks-list.local",
+      );
+      const pA = await signUpParticipantWithValue(
+        event,
+        attribute,
+        [unlimited.uuid],
+        "a@blocks-list.local",
+      );
+      const pB = await signUpParticipantWithValue(
+        event,
+        attribute,
+        [unlimited.uuid],
+        "b@blocks-list.local",
+      );
+      const pLimited = await signUpParticipantWithValue(
+        event,
+        attribute,
+        [limited.uuid],
+        "limited@blocks-list.local",
+      );
+
+      const page1 = await service.findBlockParticipants(
+        event.uuid,
+        attribute.uuid,
+        unlimited.uuid,
+        makeListingQuery({ page: 1, take: 2 }),
+      );
+      expect(page1.data).toEqual([pA, pB]);
+      expect(page1.meta).toEqual({
+        page: 1,
+        take: 2,
+        itemCount: 3,
+        pageCount: 2,
+        hasPreviousPage: false,
+        hasNextPage: true,
+      });
+
+      const page2 = await service.findBlockParticipants(
+        event.uuid,
+        attribute.uuid,
+        unlimited.uuid,
+        makeListingQuery({ page: 2, take: 2 }),
+      );
+      expect(page2.data).toEqual([pC]);
+      expect(page2.meta).toEqual({
+        page: 2,
+        take: 2,
+        itemCount: 3,
+        pageCount: 2,
+        hasPreviousPage: true,
+        hasNextPage: false,
+      });
+
+      for (const item of [...page1.data, ...page2.data]) {
+        expect(Object.keys(item).toSorted()).toEqual(["email", "uuid"]);
+      }
+
+      const limitedPage = await service.findBlockParticipants(
+        event.uuid,
+        attribute.uuid,
+        limited.uuid,
+        makeListingQuery(),
+      );
+      expect(limitedPage.data).toEqual([pLimited]);
+      expect(limitedPage.meta).toEqual({
+        page: 1,
+        take: 10,
+        itemCount: 1,
+        pageCount: 1,
+        hasPreviousPage: false,
+        hasNextPage: false,
+      });
+      expect(Object.keys(limitedPage.data[0]).toSorted()).toEqual([
+        "email",
+        "uuid",
+      ]);
+    });
+
+    it("returns empty page for an empty block and for an out-of-range page", async () => {
+      const { event, attribute, root } = await createBlockAttribute();
+      const empty = await createBlock(attribute, root, 5, 1);
+      const occupied = await createBlock(attribute, root, 5, 2);
+      await signUpParticipant(event, attribute, occupied);
+
+      const emptyResult = await service.findBlockParticipants(
+        event.uuid,
+        attribute.uuid,
+        empty.uuid,
+        makeListingQuery(),
+      );
+      expect(emptyResult.data).toEqual([]);
+      expect(emptyResult.meta).toEqual({
+        page: 1,
+        take: 10,
+        itemCount: 0,
+        pageCount: 0,
+        hasPreviousPage: false,
+        hasNextPage: false,
+      });
+
+      const outOfRange = await service.findBlockParticipants(
+        event.uuid,
+        attribute.uuid,
+        occupied.uuid,
+        makeListingQuery({ page: 5, take: 10 }),
+      );
+      expect(outOfRange.data).toEqual([]);
+      expect(outOfRange.meta).toEqual({
+        page: 5,
+        take: 10,
+        itemCount: 1,
+        pageCount: 1,
+        hasPreviousPage: true,
+        hasNextPage: false,
+      });
+    });
+
+    it("returns deduplicated participants across the entire subtree for parent and root blocks when maxSelections > 1", async () => {
+      const { event, attribute, root } = await createBlockAttribute(2);
+      const floor = await createBlock(attribute, root, null, 1);
+      const otherFloor = await createBlock(attribute, root, null, 2);
+      const roomA = await createBlock(attribute, floor, 5, 1);
+      const roomB = await createBlock(attribute, floor, 5, 2);
+
+      const p1 = await signUpParticipantWithValue(
+        event,
+        attribute,
+        [roomA.uuid, roomB.uuid],
+        "p1@blocks-tree.local",
+      );
+      const p2 = await signUpParticipantWithValue(
+        event,
+        attribute,
+        [roomB.uuid],
+        "p2@blocks-tree.local",
+      );
+      const p3 = await signUpParticipantWithValue(
+        event,
+        attribute,
+        [floor.uuid],
+        "p3@blocks-tree.local",
+      );
+      const p4 = await signUpParticipantWithValue(
+        event,
+        attribute,
+        [otherFloor.uuid],
+        "p4@blocks-tree.local",
+      );
+
+      const floorResult = await service.findBlockParticipants(
+        event.uuid,
+        attribute.uuid,
+        floor.uuid,
+        makeListingQuery(),
+      );
+      expect(floorResult.data).toEqual([p1, p2, p3]);
+      expect(floorResult.meta.itemCount).toBe(3);
+
+      const rootResult = await service.findBlockParticipants(
+        event.uuid,
+        attribute.uuid,
+        root.uuid,
+        makeListingQuery(),
+      );
+      expect(rootResult.data).toEqual([p1, p2, p3, p4]);
+      expect(rootResult.meta.itemCount).toBe(4);
+    });
+
+    it("matches legacy scalar string values and ignores malformed JSONB values", async () => {
+      const { event, attribute, root } = await createBlockAttribute();
+      const roomA = await createBlock(attribute, root, 5, 1);
+
+      const p1 = await signUpParticipantWithValue(
+        event,
+        attribute,
+        roomA.uuid,
+        "scalar@blocks-legacy.local",
+      );
+      await signUpParticipantWithValue(
+        event,
+        attribute,
+        Prisma.JsonNull,
+        "null@blocks-legacy.local",
+      );
+      await signUpParticipantWithValue(
+        event,
+        attribute,
+        [],
+        "empty@blocks-legacy.local",
+      );
+      await signUpParticipantWithValue(
+        event,
+        attribute,
+        123,
+        "num@blocks-legacy.local",
+      );
+      await signUpParticipantWithValue(
+        event,
+        attribute,
+        { invalid: true },
+        "obj@blocks-legacy.local",
+      );
+
+      const result = await service.findBlockParticipants(
+        event.uuid,
+        attribute.uuid,
+        roomA.uuid,
+        makeListingQuery(),
+      );
+      expect(result.data).toEqual([p1]);
+      expect(result.meta.itemCount).toBe(1);
+    });
+
+    it("throws NotFoundException when attribute or block does not match event/attribute scope", async () => {
+      const { event, attribute, root } = await createBlockAttribute();
+      const block = await createBlock(attribute, root, 5, 1);
+
+      const sameEventOtherAttribute = await prisma.attribute.create({
+        data: {
+          eventUuid: event.uuid,
+          type: AttributeType.block,
+          name: "Other Rooms",
+          order: 2,
+          config: { maxSelections: 1 },
+        },
+      });
+      const sameEventOtherRoot = await prisma.block.create({
+        data: {
+          name: "Other Root",
+          attributeUuid: sameEventOtherAttribute.uuid,
+          isRootBlock: true,
+          order: 0,
+        },
+      });
+      const sameEventOtherBlock = await createBlock(
+        sameEventOtherAttribute,
+        sameEventOtherRoot,
+        5,
+        1,
+      );
+
+      const other = await createBlockAttribute();
+      const otherEventBlock = await createBlock(
+        other.attribute,
+        other.root,
+        5,
+        1,
+      );
+
+      const query = makeListingQuery();
+
+      // 1. Wrong eventId for attributeId
+      await expect(
+        service.findBlockParticipants(
+          other.event.uuid,
+          attribute.uuid,
+          block.uuid,
+          query,
+        ),
+      ).rejects.toThrow(NotFoundException);
+
+      // 2. Valid blockId from another attribute of the SAME event
+      await expect(
+        service.findBlockParticipants(
+          event.uuid,
+          attribute.uuid,
+          sameEventOtherBlock.uuid,
+          query,
+        ),
+      ).rejects.toThrow(NotFoundException);
+
+      // 3. Valid blockId from another event
+      await expect(
+        service.findBlockParticipants(
+          event.uuid,
+          attribute.uuid,
+          otherEventBlock.uuid,
+          query,
+        ),
+      ).rejects.toThrow(NotFoundException);
+
+      // 4. Non-existent blockId
+      await expect(
+        service.findBlockParticipants(
+          event.uuid,
+          attribute.uuid,
+          "00000000-0000-4000-8000-000000000099",
+          query,
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+
   describe("audit log", () => {
     it("records create, update, duplicate and remove", async () => {
       const { event, attribute, root } = await createBlockAttribute();
