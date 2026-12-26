@@ -374,16 +374,19 @@ export class BlocksService {
       },
     };
 
-    const [itemCount, participants] = await this.prisma.$transaction([
-      this.prisma.participant.count({ where }),
-      this.prisma.participant.findMany({
-        where,
-        skip: query.skip,
-        take: query.take,
-        orderBy: [{ email: "asc" }, { uuid: "asc" }],
-        select: { uuid: true, email: true },
-      }),
-    ]);
+    const [itemCount, participants] = await this.prisma.$transaction(
+      [
+        this.prisma.participant.count({ where }),
+        this.prisma.participant.findMany({
+          where,
+          skip: query.skip,
+          take: query.take,
+          orderBy: [{ email: "asc" }, { uuid: "asc" }],
+          select: { uuid: true, email: true },
+        }),
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
 
     return new PageDto(
       participants,
