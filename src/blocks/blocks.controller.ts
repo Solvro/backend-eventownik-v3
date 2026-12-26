@@ -3,6 +3,8 @@ import { CurrentAuditActor } from "src/audit-log/current-audit-actor.decorator";
 import { JwtAuthGuard } from "src/auth/jwt-auth.guard";
 import { RequirePermission } from "src/auth/permissions.decorator";
 import { PermissionsGuard } from "src/auth/permissions.guard";
+import { ApiPaginatedResponse } from "src/common/decorators/api-paginated-response.decorator";
+import { PageDto } from "src/common/dto/page.dto";
 import { PermissionType } from "src/generated/prisma/enums";
 
 import {
@@ -15,6 +17,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -32,9 +35,12 @@ import {
 } from "@nestjs/swagger";
 
 import { BlocksService } from "./blocks.service";
+import { BlockParticipantsListingDto } from "./dto/block-participants-listing.dto";
+import { BlockWithParticipantCount } from "./dto/block-with-participant-count.dto";
 import { CreateBlockDto } from "./dto/create-block.dto";
 import { DuplicateBlockDto } from "./dto/duplicate-block.dto";
 import { UpdateBlockDto } from "./dto/update-block.dto";
+import { BlockParticipant } from "./entities/block-participant.entity";
 import { Block } from "./entities/block.entity";
 
 @ApiTags("Blocks")
@@ -67,21 +73,60 @@ export class BlocksController {
   }
 
   @Get()
+  @RequirePermission([
+    PermissionType.MANAGE_EVENT,
+    PermissionType.MANAGE_PARTICIPANT,
+  ])
   @ApiOperation({ summary: "Get all blocks for the attribute" })
   @ApiParam({ name: "eventId", description: "UUID of the event" })
   @ApiParam({ name: "attributeId", description: "UUID of the attribute" })
   @ApiOkResponse({
-    description: "Tree of blocks starting from the root",
-    type: Block,
+    description:
+      "Tree of blocks starting from the root with participant counts",
+    type: BlockWithParticipantCount,
   })
+  @ApiNotFoundResponse({ description: "Attribute not found" })
   async findAll(
     @Param("eventId", ParseUUIDPipe) eventId: string,
     @Param("attributeId", ParseUUIDPipe) attributeId: string,
-  ) {
+  ): Promise<BlockWithParticipantCount | []> {
     return this.blocksService.findAll(eventId, attributeId);
   }
 
+  @Get(":blockId/participants")
+  @RequirePermission(PermissionType.MANAGE_PARTICIPANT)
+  @ApiOperation({
+    summary: "Get paginated participants assigned to a block or its sub-blocks",
+    description:
+      "Returns unique participants assigned to the block or any of its descendants. Requires MANAGE_PARTICIPANT permission.",
+  })
+  @ApiParam({ name: "eventId", description: "UUID of the event" })
+  @ApiParam({ name: "attributeId", description: "UUID of the attribute" })
+  @ApiParam({ name: "blockId", description: "UUID of the block" })
+  @ApiPaginatedResponse(BlockParticipant)
+  @ApiBadRequestResponse({
+    description: "Invalid UUID or pagination parameters",
+  })
+  @ApiNotFoundResponse({ description: "Attribute or block not found" })
+  async findParticipants(
+    @Param("eventId", ParseUUIDPipe) eventId: string,
+    @Param("attributeId", ParseUUIDPipe) attributeId: string,
+    @Param("blockId", ParseUUIDPipe) blockId: string,
+    @Query() query: BlockParticipantsListingDto,
+  ): Promise<PageDto<BlockParticipant>> {
+    return this.blocksService.findBlockParticipants(
+      eventId,
+      attributeId,
+      blockId,
+      query,
+    );
+  }
+
   @Get(":id")
+  @RequirePermission([
+    PermissionType.MANAGE_EVENT,
+    PermissionType.MANAGE_PARTICIPANT,
+  ])
   @ApiOperation({ summary: "Get block by ID" })
   @ApiParam({ name: "eventId", description: "UUID of the event" })
   @ApiParam({ name: "attributeId", description: "UUID of the attribute" })
