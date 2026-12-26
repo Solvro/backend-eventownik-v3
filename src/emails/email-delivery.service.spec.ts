@@ -360,6 +360,26 @@ describe("EmailDeliveryService", () => {
       ).not.toHaveBeenCalled();
     });
 
+    it("falls back to SMTP_FROM when the event name is blank", async () => {
+      const smtpFrom = "Eventownik <noreply@example.com>";
+      mockConfigService.get.mockReturnValue(smtpFrom);
+      mockPrismaService.emailTemplate.findFirst.mockResolvedValue({
+        uuid: "email-uuid",
+        name: "Subject",
+        event: { name: "  ", contactEmail: null, attributes: [], forms: [] },
+      });
+      mockContentParser.parseEmailContent.mockReturnValue({
+        html: "<p>Hi</p>",
+        attachments: [],
+      });
+
+      await service.sendTestEmail("event-uuid", "email-uuid", "me@example.com");
+
+      expect(mockMailerService.sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({ from: smtpFrom }),
+      );
+    });
+
     it("throws BadRequestException when the given participant is not in this event", async () => {
       mockPrismaService.emailTemplate.findFirst.mockResolvedValue({
         uuid: "email-uuid",
