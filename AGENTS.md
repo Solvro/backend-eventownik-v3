@@ -33,6 +33,10 @@ Every mutation that changes event state must record an audit log entry in the sa
 - Log only allowlisted fields. Never log passwords, tokens or storage keys.
 - Assert the log row in the module's `*.int.spec.ts`.
 
+## QR codes
+
+Signed participant codes live in `src/qr/`. The payload is fixed on purpose, do not add fields. Full guide: [docs/qr-codes.md](docs/qr-codes.md).
+
 ## Tests
 
 Full guide: [docs/integration-tests.md](docs/integration-tests.md).

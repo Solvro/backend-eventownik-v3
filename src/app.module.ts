@@ -25,6 +25,7 @@ import { OrganizersModule } from "./organizers/organizers.module";
 import { ParticipantsAuthModule } from "./participants-auth/participants-auth.module";
 import { ParticipantsModule } from "./participants/participants.module";
 import { PrismaModule } from "./prisma/prisma.module";
+import { QrModule } from "./qr/qr.module";
 import { ReportsModule } from "./reports/reports.module";
 import { StorageModule } from "./storage/storage.module";
 import { TicketsModule } from "./tickets/tickets.module";
@@ -48,6 +49,7 @@ import { TicketsModule } from "./tickets/tickets.module";
         TRUST_PROXY: Joi.string().allow("").optional(),
         TURNSTILE_SECRET: Joi.string().required(),
         JWT_SECRET: Joi.string().required(),
+        QR_KEY_ENCRYPTION_KEY: Joi.string().hex().length(64).required(),
         JWT_EXPIRES_IN: Joi.string().default("60m"),
         REFRESH_TOKEN_TTL_DAYS: Joi.number().required().default(3),
         OTP_SECRET: Joi.string().required(),
@@ -139,6 +141,7 @@ import { TicketsModule } from "./tickets/tickets.module";
     ReportsModule,
     StorageModule,
     TicketsModule,
+    QrModule,
     ParticipantsAuthModule,
   ],
   controllers: [AppController],

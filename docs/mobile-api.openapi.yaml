@@ -587,9 +587,8 @@ paths:
       tags: [Sztab - uczestnicy]
       operationId: getQrKey
       summary: Klucz publiczny do sprawdzania QR bez zasięgu
-      description: "Uprawnienie: SCAN albo ATTENDANCE. Format klucza i kodu ustala #148."
+      description: "Uprawnienie: SCAN albo ATTENDANCE. Format kodu: mobile-api-contract.md, Praca bez zasięgu."
       x-issue: "T10, #148"
-      x-status: waiting
       responses:
         "200":
           description: Klucz
@@ -1761,7 +1760,13 @@ components:
       required: [algorithm, publicKey]
       properties:
         algorithm: { type: string, enum: [Ed25519] }
-        publicKey: { type: string }
+        publicKey:
+          {
+            type: string,
+            description: "Surowe 32 bajty klucza publicznego w base64url, bez dopełnienia",
+            minLength: 43,
+            maxLength: 43,
+          }
     ParticipantCard:
       type: object
       required: [participantUuid, email, attributes]

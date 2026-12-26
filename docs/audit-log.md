@@ -2,7 +2,7 @@
 
 Every change that an admin or a participant makes to the state of an event is stored in the `AuditLog` table and exposed per event at `GET /api/v3/events/:eventId/audit-logs` (requires `MANAGE_ALL`).
 
-Out of scope: auth and session actions, account level admin changes, automatic emails and event deletion (the log is deleted together with its event).
+Out of scope: auth and session actions, account level admin changes, automatic emails, QR signing key generation (created lazily by the system on first use) and event deletion (the log is deleted together with its event).
 
 ## Recording a change
 
