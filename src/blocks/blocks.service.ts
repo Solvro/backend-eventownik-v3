@@ -14,6 +14,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 
+import { BlockWithParticipantCount } from "./dto/block-with-participant-count.dto";
 import { CreateBlockDto } from "./dto/create-block.dto";
 import { DuplicateBlockDto } from "./dto/duplicate-block.dto";
 import { UpdateBlockDto } from "./dto/update-block.dto";
@@ -178,40 +179,100 @@ export class BlocksService {
     });
   }
 
-  async findAll(eventId: string, attributeId: string) {
-    await this.checkAttributeExists(eventId, attributeId);
+  private async getDirectBlockParticipantCounts(
+    eventId: string,
+    attributeId: string,
+  ): Promise<Map<string, number>> {
+    const rows = await this.prisma.$queryRaw<
+      { blockUuid: string; count: number }[]
+    >`
+      SELECT elem.block_uuid AS "blockUuid", COUNT(DISTINCT pa."participantUuid")::int AS "count"
+      FROM "ParticipantsAttributes" pa
+      INNER JOIN "Participants" p ON p."uuid" = pa."participantUuid"
+      CROSS JOIN LATERAL (
+        SELECT jsonb_array_elements_text(pa."value") AS block_uuid
+        WHERE jsonb_typeof(pa."value") = 'array'
+        UNION ALL
+        SELECT pa."value" #>> '{}' AS block_uuid
+        WHERE jsonb_typeof(pa."value") = 'string'
+      ) elem
+      WHERE pa."attributeUuid" = ${attributeId}::uuid
+        AND p."eventUuid" = ${eventId}::uuid
+      GROUP BY elem.block_uuid
+    `;
 
-    const blocks = await this.prisma.block.findMany({
-      where: { attributeUuid: attributeId },
-    });
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      counts.set(row.blockUuid, row.count);
+    }
+    return counts;
+  }
 
-    const blocksMap = new Map<string, Block>();
+  private async buildBlockTreeWithCounts(
+    eventId: string,
+    attributeId: string,
+  ): Promise<BlockWithParticipantCount | null> {
+    const [blocks, directCounts] = await Promise.all([
+      this.prisma.block.findMany({
+        where: { attributeUuid: attributeId },
+      }),
+      this.getDirectBlockParticipantCounts(eventId, attributeId),
+    ]);
+
+    const blocksMap = new Map<string, BlockWithParticipantCount>();
 
     for (const block of blocks) {
-      blocksMap.set(block.uuid, { ...block, children: [] });
+      blocksMap.set(block.uuid, {
+        ...block,
+        blockParticipantCount: directCounts.get(block.uuid) ?? 0,
+        children: [],
+      });
     }
 
-    let rootBlock: Block | null = null;
+    let rootBlock: BlockWithParticipantCount | null = null;
 
     for (const block of blocksMap.values()) {
       if (block.isRootBlock) {
         rootBlock = block;
       }
       if (block.parentUuid != null) {
-        const parent = blocksMap.get(block.parentUuid);
-        if (parent?.children != null) {
-          parent.children.push(block);
-        }
+        blocksMap.get(block.parentUuid)?.children.push(block);
       }
     }
 
     if (rootBlock === null) {
-      return [];
+      return null;
     }
 
     this.sortBlockTree(rootBlock);
 
+    const accumulateSubtreeCounts = (
+      node: BlockWithParticipantCount,
+      visited: Set<string>,
+    ): number => {
+      if (visited.has(node.uuid)) {
+        return 0;
+      }
+      visited.add(node.uuid);
+      let childrenTotal = 0;
+      for (const child of node.children) {
+        childrenTotal += accumulateSubtreeCounts(child, visited);
+      }
+      node.blockParticipantCount += childrenTotal;
+      return node.blockParticipantCount;
+    };
+
+    accumulateSubtreeCounts(rootBlock, new Set());
+
     return rootBlock;
+  }
+
+  async findAll(
+    eventId: string,
+    attributeId: string,
+  ): Promise<BlockWithParticipantCount | []> {
+    await this.checkAttributeExists(eventId, attributeId);
+    return (await this.buildBlockTreeWithCounts(eventId, attributeId)) ?? [];
   }
 
   private sortBlockTree(block: Block) {
@@ -405,60 +466,28 @@ export class BlocksService {
     return false;
   }
 
-  async getBlockTree(eventSlug: string, attributeUuid: string): Promise<Block> {
+  async getBlockTree(
+    eventSlug: string,
+    attributeUuid: string,
+  ): Promise<BlockWithParticipantCount> {
     const event = await this.prisma.event.findUnique({
       where: { slug: eventSlug },
+      select: { uuid: true },
     });
 
-    const blocks = await this.prisma.block.findMany({
-      where: {
-        attributeUuid,
-        attribute: {
-          eventUuid: event?.uuid,
-        },
-      },
-    });
-
-    const blockMap = new Map<
-      string,
-      Block & { blockParticipantCount?: number; children: Block[] }
-    >();
-
-    for (const block of blocks) {
-      let blockParticipantCount: number | undefined;
-
-      if (!block.isRootBlock) {
-        blockParticipantCount = await this.getBlockParticipantsCount(
-          block.uuid,
-        );
-      }
-
-      blockMap.set(block.uuid, {
-        ...block,
-        blockParticipantCount,
-        children: [],
-      });
+    if (event === null) {
+      throw new NotFoundException(`Event with slug ${eventSlug} doesn't exist`);
     }
 
-    let root: Block | null = null;
+    await this.checkAttributeExists(event.uuid, attributeUuid);
 
-    for (const block of blockMap.values()) {
-      if (block.isRootBlock) {
-        root = block;
-      }
-
-      if (block.parentUuid !== null) {
-        blockMap.get(block.parentUuid)?.children.push(block);
-      }
-    }
+    const root = await this.buildBlockTreeWithCounts(event.uuid, attributeUuid);
 
     if (root === null) {
       throw new NotFoundException(
         `Attribute with UUID ${attributeUuid} doesn't have a block tree`,
       );
     }
-
-    this.sortBlockTree(root);
 
     return root;
   }

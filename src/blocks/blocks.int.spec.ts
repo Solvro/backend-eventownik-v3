@@ -11,9 +11,9 @@ import { Test } from "@nestjs/testing";
 import { BlocksPublicController } from "./block-public.controller";
 import { BlocksController } from "./blocks.controller";
 import { BlocksService } from "./blocks.service";
+import type { BlockWithParticipantCount } from "./dto/block-with-participant-count.dto";
 import type { CreateBlockDto } from "./dto/create-block.dto";
 import type { UpdateBlockDto } from "./dto/update-block.dto";
-import type { Block } from "./entities/block.entity";
 
 const ACTOR: AuditActor = {
   type: LogTrigger.ADMIN,
@@ -45,6 +45,7 @@ describe("Blocks Integration", () => {
     event: {
       findUnique: jest.fn(),
     },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   };
 
@@ -86,6 +87,7 @@ describe("Blocks Integration", () => {
     );
 
     jest.clearAllMocks();
+    mockPrismaService.$queryRaw.mockResolvedValue([]);
     mockPrismaService.$transaction.mockImplementation(
       (callback: (tx: typeof mockPrismaService) => unknown) =>
         callback(mockPrismaService),
@@ -175,24 +177,27 @@ describe("Blocks Integration", () => {
       ];
 
       mockPrismaService.block.findMany.mockResolvedValue(mockBlocks);
+      mockPrismaService.$queryRaw.mockResolvedValue([
+        { blockUuid: "child-uuid", count: 2 },
+      ]);
 
       const result = (await blocksController.findAll(
         eventId,
         attributeId,
-      )) as Block;
+      )) as BlockWithParticipantCount;
 
       expect(mockPrismaService.block.findMany).toHaveBeenCalledWith({
         where: { attributeUuid: attributeId },
       });
 
       expect(result).toHaveProperty("uuid", "root-uuid");
+      expect(result.blockParticipantCount).toBe(2);
 
-      const children = result.children;
-      expect(children).toBeDefined();
-      if (children != null) {
-        expect(children).toHaveLength(1);
-        expect(children[0]).toHaveProperty("uuid", "child-uuid");
-      }
+      expect(result.children).toHaveLength(1);
+      expect(result.children[0]).toMatchObject({
+        uuid: "child-uuid",
+        blockParticipantCount: 2,
+      });
     });
   });
 
@@ -435,7 +440,10 @@ describe("Blocks Integration", () => {
     it("should return block tree with participant counts", async () => {
       mockPrismaService.event.findUnique.mockResolvedValue({
         uuid: eventUuid,
-        slug: eventSlug,
+      });
+      mockPrismaService.attribute.findFirst.mockResolvedValue({
+        uuid: "attr-uuid",
+        eventUuid,
       });
 
       mockPrismaService.block.findMany.mockResolvedValue([
@@ -443,24 +451,10 @@ describe("Blocks Integration", () => {
         childBlock,
         nestedBlock,
       ]);
-
-      jest
-        .spyOn(blocksService, "getBlockParticipantsCount")
-        .mockImplementation(async (blockUuid: string) => {
-          if (blockUuid === "child-block") {
-            return await new Promise((resolve) => {
-              resolve(3);
-            });
-          }
-          if (blockUuid === "nested-block") {
-            return await new Promise((resolve) => {
-              resolve(1);
-            });
-          }
-          return await new Promise((resolve) => {
-            resolve(0);
-          });
-        });
+      mockPrismaService.$queryRaw.mockResolvedValue([
+        { blockUuid: "child-block", count: 3 },
+        { blockUuid: "nested-block", count: 1 },
+      ]);
 
       const result = await blocksPublicController.getBlockTree(
         eventSlug,
@@ -469,23 +463,26 @@ describe("Blocks Integration", () => {
 
       expect(mockPrismaService.event.findUnique).toHaveBeenCalledWith({
         where: { slug: eventSlug },
+        select: { uuid: true },
+      });
+
+      expect(mockPrismaService.attribute.findFirst).toHaveBeenCalledWith({
+        where: { uuid: "attr-uuid", eventUuid },
       });
 
       expect(mockPrismaService.block.findMany).toHaveBeenCalledWith({
         where: {
           attributeUuid: "attr-uuid",
-          attribute: {
-            eventUuid,
-          },
         },
       });
 
       expect(result).toMatchObject({
         uuid: "root-block",
+        blockParticipantCount: 4,
         children: [
           {
             uuid: "child-block",
-            blockParticipantCount: 3,
+            blockParticipantCount: 4,
             children: [
               {
                 uuid: "nested-block",
@@ -501,7 +498,10 @@ describe("Blocks Integration", () => {
     it("should throw when root block does not exist", async () => {
       mockPrismaService.event.findUnique.mockResolvedValue({
         uuid: eventUuid,
-        slug: eventSlug,
+      });
+      mockPrismaService.attribute.findFirst.mockResolvedValue({
+        uuid: "attr-uuid",
+        eventUuid,
       });
 
       mockPrismaService.block.findMany.mockResolvedValue([
@@ -519,7 +519,10 @@ describe("Blocks Integration", () => {
     it("should return root block with empty children array", async () => {
       mockPrismaService.event.findUnique.mockResolvedValue({
         uuid: eventUuid,
-        slug: eventSlug,
+      });
+      mockPrismaService.attribute.findFirst.mockResolvedValue({
+        uuid: "attr-uuid",
+        eventUuid,
       });
 
       mockPrismaService.block.findMany.mockResolvedValue([rootBlock]);
@@ -531,23 +534,56 @@ describe("Blocks Integration", () => {
 
       expect(result).toMatchObject({
         uuid: "root-block",
+        blockParticipantCount: 0,
         children: [],
       });
     });
 
-    it("should not calculate participant count for blocks without capacity", async () => {
+    it("should throw NotFoundException when event does not exist", async () => {
+      mockPrismaService.event.findUnique.mockResolvedValue(null);
+
+      await expect(
+        blocksService.getBlockTree(eventSlug, "attr-uuid"),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(mockPrismaService.attribute.findFirst).not.toHaveBeenCalled();
+      expect(mockPrismaService.block.findMany).not.toHaveBeenCalled();
+    });
+
+    it("should calculate participant count for unlimited non-root blocks", async () => {
+      const unlimitedChild = {
+        ...childBlock,
+        capacity: null,
+      };
       mockPrismaService.event.findUnique.mockResolvedValue({
         uuid: eventUuid,
-        slug: eventSlug,
       });
+      mockPrismaService.attribute.findFirst.mockResolvedValue({
+        uuid: "attr-uuid",
+        eventUuid,
+      });
+      mockPrismaService.block.findMany.mockResolvedValue([
+        rootBlock,
+        unlimitedChild,
+      ]);
+      mockPrismaService.$queryRaw.mockResolvedValue([
+        { blockUuid: "child-block", count: 2 },
+      ]);
 
-      mockPrismaService.block.findMany.mockResolvedValue([rootBlock]);
+      const result = await blocksService.getBlockTree(eventSlug, "attr-uuid");
 
-      const countSpy = jest.spyOn(blocksService, "getBlockParticipantsCount");
-
-      await blocksService.getBlockTree(eventSlug, "attr-uuid");
-
-      expect(countSpy).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        uuid: "root-block",
+        blockParticipantCount: 2,
+        children: [
+          {
+            uuid: "child-block",
+            capacity: null,
+            blockParticipantCount: 2,
+            children: [],
+          },
+        ],
+      });
     });
   });
 
