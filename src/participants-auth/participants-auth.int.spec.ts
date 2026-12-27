@@ -137,7 +137,9 @@ describe("Participants auth over HTTP (integration)", () => {
         whitelist: true,
       }),
     );
-    await app.init();
+    // Without a listening server supertest starts one per request and closes it
+    // when that request ends, which resets the other parallel requests.
+    await app.listen(0);
 
     prisma = moduleRef.get(PrismaService);
   });
