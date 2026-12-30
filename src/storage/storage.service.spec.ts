@@ -1,3 +1,6 @@
+import { S3Client } from "@aws-sdk/client-s3";
+
+import { Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { TestingModule } from "@nestjs/testing";
 import { Test } from "@nestjs/testing";
@@ -17,6 +20,46 @@ describe("StorageService", () => {
 
   it("should be defined", () => {
     expect(service).toBeDefined();
+  });
+
+  describe("deleting objects", () => {
+    let send: jest.SpyInstance;
+    let logError: jest.SpyInstance;
+
+    beforeEach(() => {
+      send = jest.spyOn(S3Client.prototype, "send");
+      logError = jest.spyOn(Logger.prototype, "error").mockImplementation();
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("delete resolves and logs when S3 fails", async () => {
+      send.mockRejectedValue(new Error("S3 down"));
+
+      await expect(
+        service.delete("forms", "some-key.png"),
+      ).resolves.toBeUndefined();
+      expect(logError).toHaveBeenCalled();
+    });
+
+    it("tryDelete returns false when S3 fails", async () => {
+      send.mockRejectedValue(new Error("S3 down"));
+
+      await expect(service.tryDelete("forms", "some-key.png")).resolves.toBe(
+        false,
+      );
+      expect(logError).toHaveBeenCalled();
+    });
+
+    it("tryDelete returns true when S3 confirms", async () => {
+      send.mockResolvedValue({});
+
+      await expect(service.tryDelete("forms", "some-key.png")).resolves.toBe(
+        true,
+      );
+    });
   });
 
   describe("getSignedUrl", () => {

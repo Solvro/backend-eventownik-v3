@@ -62,6 +62,12 @@ jobs:
         env:
           DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/eventownik_test_db"
 
+      - name: Check that schema.prisma matches the migrations
+        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+        if: always()
+        env:
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/eventownik_test_db"
+
       - name: Run tests
         run: npm test
         if: always()
