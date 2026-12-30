@@ -1,11 +1,11 @@
-import { ApiPropertyOptional } from "@nestjs/swagger";
+import { ApiProperty } from "@nestjs/swagger";
 
 import { Block } from "../entities/block.entity";
 
 export class BlockWithParticipantCount extends Block {
-  @ApiPropertyOptional()
-  blockParticipantCount?: number;
+  @ApiProperty({ example: 5 })
+  blockParticipantCount: number;
 
-  @ApiPropertyOptional({ isArray: true, type: () => BlockWithParticipantCount })
-  declare children?: BlockWithParticipantCount[];
+  @ApiProperty({ isArray: true, type: () => BlockWithParticipantCount })
+  declare children: BlockWithParticipantCount[];
 }
