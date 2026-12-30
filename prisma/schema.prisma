@@ -98,6 +98,7 @@ model Event {
   tickets          Ticket[]
   auditLogs        AuditLog[]
   qrKey            EventQrKey?
+  storedFiles      StoredFile[]
 
   @@map("Events")
 }
@@ -322,6 +323,7 @@ model Participant {
   participantFormLogs ParticipantFormLog[]
   consent             ParticipantConsent?
   ticketCheckIns      TicketCheckIn[]
+  storedFiles         StoredFile[]
 
   @@unique([email, eventUuid])
   @@index([companionOfUuid])
@@ -528,4 +530,47 @@ model ParticipantRefreshToken {
   @@index(fields: [accountUuid])
   @@index(fields: [expiresAt])
   @@map("ParticipantRefreshTokens")
+}
+
+enum FileUsage {
+  FORM_ATTRIBUTE
+  EMAIL_ATTACHMENT
+}
+
+enum UploaderType {
+  ORGANIZER
+  PARTICIPANT
+  ANONYMOUS
+}
+
+model StoredFile {
+  uuid                 String       @id @default(uuid()) @db.Uuid
+  bucket               String
+  key                  String
+  thumbnailKey         String?
+  originalName         String
+  mimeType             String
+  size                 Int
+  usage                FileUsage
+  uploaderType         UploaderType
+  uploaderUuid         String?      @db.Uuid
+  eventUuid            String       @db.Uuid
+  formUuid             String?      @db.Uuid
+  sourceIp             String?
+  ownerEventUuid       String?      @db.Uuid
+  ownerParticipantUuid String?      @db.Uuid
+  createdAt            DateTime     @default(now())
+  claimedAt            DateTime?
+  releasedAt           DateTime?
+  deletionStartedAt    DateTime?
+
+  ownerEvent       Event?       @relation(fields: [ownerEventUuid], references: [uuid], onDelete: SetNull)
+  ownerParticipant Participant? @relation(fields: [ownerParticipantUuid], references: [uuid], onDelete: SetNull)
+
+  @@unique([bucket, key])
+  @@index([claimedAt, createdAt])
+  @@index([deletionStartedAt])
+  @@index([ownerEventUuid])
+  @@index([ownerParticipantUuid])
+  @@map("StoredFiles")
 }
