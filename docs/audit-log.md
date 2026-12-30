@@ -70,7 +70,7 @@ Response is `{ data, meta }` (standard pagination meta). Each entry:
 
 - `actor.uuid`, `actor.name`, `entity.uuid`, `entity.label` and `correlationId` can be `null`. `changes` can be empty.
 - Attribute value changes carry `attribute: {uuid, name, type}`. Show `attribute.name` as the label, otherwise `field`.
-- `list` items are not always plain values: form attributes are `{attributeUuid, name, order, isRequired}`, ticket shown attributes `{uuid, name}`, event links `{type, url, label}`.
+- `list` items are not always plain values: form attributes are `{attributeUuid, name, order, isRequired}`, ticket shown attributes and email template attachments `{uuid, name}`, event links `{type, url, label}`.
 - Summary entries (`participants.imported`, `participants.exported`, `emails.queued_manually`) are `value` changes with `from: null` on the fields `imported`, `skipped`, `participants`, `format`, `includeConsent`, `recipients`.
 
 Action codes: `event.created|updated`, `participant.registered|created|imported|updated|deleted`, `participants.imported|exported`, `attribute.created|updated|deleted`, `block.created|updated|deleted`, `form.created|updated|deleted`, `email_template.created|updated|deleted`, `emails.queued_manually`, `organizer.added|permissions_changed|removed`, `ticket.configured|updated|deleted|checked_in`.

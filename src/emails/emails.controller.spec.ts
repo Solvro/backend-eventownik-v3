@@ -14,6 +14,7 @@ import { Test } from "@nestjs/testing";
 import type { CreateEmailDto } from "./dto/create-email.dto";
 import { EmailListingDto } from "./dto/email-listing.dto";
 import type { UpdateEmailDto } from "./dto/update-email.dto";
+import { EmailAttachmentsService } from "./email-attachments.service";
 import { EmailContentParserService } from "./email-content-parser.service";
 import { EmailDeliveryService } from "./email-delivery.service";
 import { EmailTemplatesService } from "./email-templates.service";
@@ -70,8 +71,21 @@ describe("EmailsController", () => {
       providers: [
         EmailTemplatesService,
         {
+          provide: EmailAttachmentsService,
+          useValue: {
+            findForEmail: jest.fn().mockResolvedValue([]),
+            copyFiles: jest.fn().mockResolvedValue([]),
+            createForEmail: jest.fn().mockResolvedValue([]),
+            deleteFiles: jest.fn(),
+          },
+        },
+        {
           provide: AuditLogService,
-          useValue: { record: jest.fn(), fieldChanges: () => [] },
+          useValue: {
+            record: jest.fn(),
+            fieldChanges: () => [],
+            listChange: () => [],
+          },
         },
         EmailDeliveryService,
         EmailContentParserService,
@@ -278,6 +292,7 @@ describe("EmailsController", () => {
         order: null,
         createdAt: new Date(),
         updatedAt: new Date(),
+        attachments: [],
       };
 
       mockPrismaService.emailTemplate.findFirst.mockResolvedValue(

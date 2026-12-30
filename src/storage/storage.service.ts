@@ -1,4 +1,5 @@
 import {
+  CopyObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   PutObjectCommand,
@@ -57,8 +58,7 @@ export class StorageService {
   }
 
   async upload(bucket: string, file: Express.Multer.File): Promise<string> {
-    const extension = extname(file.originalname);
-    const key = `${String(Date.now())}-${String(Math.round(Math.random() * 1e9))}${extension}`;
+    const key = this.createKey(file.originalname);
 
     await this.client.send(
       new PutObjectCommand({
@@ -70,6 +70,36 @@ export class StorageService {
     );
 
     return key;
+  }
+
+  async download(bucket: string, key: string): Promise<Buffer> {
+    const { Body } = await this.client.send(
+      new GetObjectCommand({ Bucket: bucket, Key: key }),
+    );
+    if (Body === undefined) {
+      throw new Error(`Object ${key} in bucket ${bucket} has no body`);
+    }
+
+    return Buffer.from(await Body.transformToByteArray());
+  }
+
+  /** Copies an object within the bucket and returns the key of the copy */
+  async copy(bucket: string, sourceKey: string): Promise<string> {
+    const key = this.createKey(sourceKey);
+
+    await this.client.send(
+      new CopyObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        CopySource: `${bucket}/${encodeURIComponent(sourceKey)}`,
+      }),
+    );
+
+    return key;
+  }
+
+  private createKey(fileName: string): string {
+    return `${String(Date.now())}-${String(Math.round(Math.random() * 1e9))}${extname(fileName)}`;
   }
 
   async delete(bucket: string, key: string): Promise<void> {

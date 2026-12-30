@@ -1,10 +1,13 @@
 import {
+  ArrayUnique,
+  IsArray,
   IsEnum,
   IsNotEmpty,
   IsNumber,
   IsObject,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   ValidateIf,
 } from "class-validator";
@@ -57,4 +60,16 @@ export class CreateEmailDto {
     message: `schema must not exceed ${String(EMAIL_SCHEMA_MAX_BYTES / 1_000_000)}MB when serialized as JSON`,
   })
   schema?: Prisma.JsonObject | null;
+
+  @ApiPropertyOptional({
+    description:
+      "Attachments of the email, as tokens returned by the attachment upload. On update this is the complete list: attachments left out are deleted, and omitting the field keeps the current ones.",
+    isArray: true,
+    type: String,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  attachmentIds?: string[];
 }

@@ -19,12 +19,18 @@ import {
   Patch,
   Post,
   Query,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
 import {
   ApiAcceptedResponse,
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiBody,
+  ApiConflictResponse,
+  ApiConsumes,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNoContentResponse,
@@ -32,12 +38,14 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiPayloadTooLargeResponse,
   ApiTags,
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
 
 import { CreateEmailDto } from "./dto/create-email.dto";
 import { DuplicateEmailDto } from "./dto/duplicate-email.dto";
+import { EmailAttachmentUploadResponseDto } from "./dto/email-attachment-upload-response.dto";
 import { EmailCompleteElementDto } from "./dto/email-complete-element.dto";
 import { EmailListElementDto } from "./dto/email-list-element.dto";
 import { EmailListingDto } from "./dto/email-listing.dto";
@@ -47,6 +55,7 @@ import { ReorderEmailsDto } from "./dto/reorder-emails.dto";
 import { SendEmailDto } from "./dto/send-email.dto";
 import { SendTestEmailDto } from "./dto/send-test-email.dto";
 import { UpdateEmailDto } from "./dto/update-email.dto";
+import { EmailAttachmentsService } from "./email-attachments.service";
 import { EmailDeliveryService } from "./email-delivery.service";
 import { EmailTemplatesService } from "./email-templates.service";
 
@@ -60,7 +69,63 @@ export class EmailsController {
   constructor(
     private readonly emailTemplatesService: EmailTemplatesService,
     private readonly emailDeliveryService: EmailDeliveryService,
+    private readonly emailAttachmentsService: EmailAttachmentsService,
   ) {}
+
+  @Post("attachments")
+  @RequirePermission(PermissionType.MANAGE_EMAIL)
+  @HttpCode(HttpStatus.CREATED)
+  @UseInterceptors(FileInterceptor("file"))
+  @ApiOperation({
+    summary: "Upload an email attachment",
+    description:
+      "The file belongs to no template until its token is sent in attachmentIds when a template is created or updated. Unused files are deleted after they expire.",
+  })
+  @ApiParam({ name: "eventId", description: "UUID of the event" })
+  @ApiConsumes("multipart/form-data")
+  @ApiBody({
+    schema: {
+      type: "object",
+      required: ["file"],
+      properties: { file: { type: "string", format: "binary" } },
+    },
+  })
+  @ApiCreatedResponse({
+    description: "Attachment uploaded successfully",
+    type: EmailAttachmentUploadResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description:
+      "File is missing, its type is not allowed or its content does not match the declared type",
+  })
+  @ApiNotFoundResponse({ description: "Event does not exist" })
+  @ApiPayloadTooLargeResponse({ description: "File is too large" })
+  async uploadAttachment(
+    @Param("eventId", ParseUUIDPipe) eventId: string,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    return this.emailAttachmentsService.upload(eventId, file);
+  }
+
+  @Delete("attachments/:attachmentId")
+  @RequirePermission(PermissionType.MANAGE_EMAIL)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: "Delete an uploaded attachment that no email template uses yet",
+  })
+  @ApiParam({ name: "eventId", description: "UUID of the event" })
+  @ApiParam({ name: "attachmentId", description: "UUID of the attachment" })
+  @ApiNoContentResponse({ description: "Attachment deleted successfully" })
+  @ApiNotFoundResponse({ description: "Event or attachment does not exist" })
+  @ApiConflictResponse({
+    description: "Attachment is already used by an email template",
+  })
+  async removeAttachment(
+    @Param("eventId", ParseUUIDPipe) eventId: string,
+    @Param("attachmentId", ParseUUIDPipe) attachmentId: string,
+  ) {
+    return this.emailAttachmentsService.removeUnclaimed(eventId, attachmentId);
+  }
 
   @Post()
   @RequirePermission(PermissionType.MANAGE_EMAIL)
@@ -71,7 +136,9 @@ export class EmailsController {
     description: "Email template added sucessfully",
     type: EmailResponseDto,
   })
-  @ApiBadRequestResponse({ description: "Event or Form not found." })
+  @ApiBadRequestResponse({
+    description: "Event or Form not found, or attachments are invalid.",
+  })
   async create(
     @Param("eventId", ParseUUIDPipe) eventId: string,
     @Body() query: CreateEmailDto,
@@ -188,6 +255,9 @@ export class EmailsController {
   @ApiOkResponse({
     description: "Email template updated successfully",
     type: EmailResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: "Trigger config or attachments are invalid",
   })
   @ApiNotFoundResponse({
     description: "Email template or event does not exist",

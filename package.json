@@ -53,8 +53,23 @@
     "testEnvironment": "node",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
+      "/node_modules/.+\\.js$": [
+        "ts-jest",
+        {
+          "diagnostics": false,
+          "isolatedModules": true,
+          "tsconfig": {
+            "allowJs": true,
+            "module": "commonjs",
+            "target": "ES2023"
+          }
+        }
+      ],
       "^.+\\.(t|j)s$": "ts-jest"
-    }
+    },
+    "transformIgnorePatterns": [
+      "/node_modules/(?!(file-type|strtok3|token-types|uint8array-extras|@tokenizer|@borewit)/)"
+    ]
   },
   "overrides": {
     "@darraghor/eslint-plugin-nestjs-typed": "7.3.0",

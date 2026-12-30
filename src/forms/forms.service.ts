@@ -15,6 +15,7 @@ import {
 } from "src/common/events/event-names.constants";
 import { FormFilledEvent } from "src/common/events/form-filled.event";
 import { ParticipantRegisteredEvent } from "src/common/events/participant-registered.event";
+import { assertAllowedFileType } from "src/common/utils/file-type.utility";
 import { normalizeEmail } from "src/common/utils/normalize-email";
 import { parseSortInput } from "src/common/utils/prisma.utility";
 import {
@@ -250,11 +251,7 @@ export class FormsService {
       );
     }
 
-    if (!allowedMimes.includes(file.mimetype)) {
-      throw new BadRequestException(
-        `File type not allowed. Allowed types: ${allowedMimes.join(", ")}`,
-      );
-    }
+    await assertAllowedFileType(file, allowedMimes);
 
     const fileKey = await this.storageService.upload(this.bucket, file);
 

@@ -4,12 +4,15 @@ import { LogTrigger } from "src/generated/prisma/client";
 import type { Event, Form } from "src/generated/prisma/client";
 import { EmailStatus, EmailTrigger } from "src/generated/prisma/enums";
 import { PrismaService } from "src/prisma/prisma.service";
+import { StorageService } from "src/storage/storage.service";
 
 import { BadRequestException, NotFoundException } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
 import type { TestingModule } from "@nestjs/testing";
 
 import { EmailListingDto } from "./dto/email-listing.dto";
+import { EmailAttachmentsService } from "./email-attachments.service";
 import { EmailTemplatesService } from "./email-templates.service";
 
 const ACTOR: AuditActor = {
@@ -34,7 +37,15 @@ describe("EmailTemplatesService (integration)", () => {
 
   beforeAll(async () => {
     const module: TestingModule = await Test.createTestingModule({
-      providers: [EmailTemplatesService, AuditLogService, PrismaService],
+      providers: [
+        EmailTemplatesService,
+        EmailAttachmentsService,
+        AuditLogService,
+        PrismaService,
+        // Attachments are covered in email-attachments.int.spec.ts
+        { provide: StorageService, useValue: {} },
+        { provide: ConfigService, useValue: { getOrThrow: () => "" } },
+      ],
     }).compile();
 
     service = module.get<EmailTemplatesService>(EmailTemplatesService);
