@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { FileUsage, Prisma } from "src/generated/prisma/client";
 import { PrismaService } from "src/prisma/prisma.service";
 
 import { ConflictException } from "@nestjs/common";
@@ -382,6 +383,66 @@ describe("StoredFilesService (integration)", () => {
       ).rejects.toThrow("rollback");
 
       expect(await findRow(file.uuid)).toEqual(file);
+    });
+  });
+
+  describe("missing values from untyped callers", () => {
+    const missing = undefined as unknown as string;
+    const queries = {
+      updateMany: jest.fn(),
+      updateManyAndReturn: jest.fn().mockResolvedValue([]),
+    };
+    const tx = { storedFile: queries } as unknown as Prisma.TransactionClient;
+    const input: ClaimStoredFileInput = {
+      eventUuid: randomUUID(),
+      usage: "FORM_ATTRIBUTE",
+      uploader: { type: "ORGANIZER", uuid: randomUUID() },
+      owner: { eventUuid: randomUUID() },
+    };
+
+    function expectNoQuery() {
+      expect(queries.updateMany).not.toHaveBeenCalled();
+      expect(queries.updateManyAndReturn).not.toHaveBeenCalled();
+    }
+
+    it("refuses to release without a file uuid", async () => {
+      await expect(service.release(tx, missing)).rejects.toThrow(
+        "Missing fileUuid",
+      );
+
+      expectNoQuery();
+    });
+
+    it("refuses to claim without a file uuid", async () => {
+      await expect(service.claim(tx, missing, input)).rejects.toThrow(
+        "Missing fileUuid",
+      );
+
+      expectNoQuery();
+    });
+
+    it.each<[string, Partial<ClaimStoredFileInput>]>([
+      ["eventUuid", { eventUuid: missing }],
+      ["usage", { usage: missing as FileUsage }],
+      [
+        "uploaderType",
+        { uploader: { type: missing as "ORGANIZER", uuid: "" } },
+      ],
+      ["uploaderUuid", { uploader: { type: "ORGANIZER", uuid: missing } }],
+      ["uploaderUuid", { uploader: { type: "PARTICIPANT", uuid: missing } }],
+      ["formUuid", { uploader: { type: "ANONYMOUS", formUuid: missing } }],
+      ["ownerEventUuid", { owner: { eventUuid: missing } }],
+      ["ownerParticipantUuid", { owner: { participantUuid: missing } }],
+      [
+        "ownerParticipantUuid",
+        { owner: { participantUuid: null as unknown as string } },
+      ],
+    ])("refuses to claim without %s", async (name, broken) => {
+      await expect(
+        service.claim(tx, randomUUID(), { ...input, ...broken }),
+      ).rejects.toThrow(`Missing ${name}`);
+
+      expectNoQuery();
     });
   });
 });

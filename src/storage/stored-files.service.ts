@@ -50,6 +50,15 @@ function toOwnerColumns(owner: FileOwner) {
     : { ownerParticipantUuid: owner.participantUuid };
 }
 
+/** Prisma drops undefined filters, and a null owner leaves a claim the reaper deletes */
+function assertPresent(values: Record<string, unknown>): void {
+  for (const [name, value] of Object.entries(values)) {
+    if (value === undefined || value === null) {
+      throw new Error(`Missing ${name} for a stored file`);
+    }
+  }
+}
+
 @Injectable()
 export class StoredFilesService {
   constructor(
@@ -103,6 +112,18 @@ export class StoredFilesService {
     fileUuid: string,
     { eventUuid, usage, uploader, owner }: ClaimStoredFileInput,
   ): Promise<StoredFile> {
+    const uploaderColumns = toUploaderColumns(uploader);
+    const ownerColumns = toOwnerColumns(owner);
+    assertPresent({
+      fileUuid,
+      eventUuid,
+      usage,
+      ...uploaderColumns,
+      // Without a type there are no uploader columns at all
+      uploaderType: uploader.type,
+      ...ownerColumns,
+    });
+
     const claimedFiles = await tx.storedFile.updateManyAndReturn({
       where: {
         uuid: fileUuid,
@@ -111,9 +132,9 @@ export class StoredFilesService {
         deletionStartedAt: null,
         eventUuid,
         usage,
-        ...toUploaderColumns(uploader),
+        ...uploaderColumns,
       },
-      data: { claimedAt: new Date(), ...toOwnerColumns(owner) },
+      data: { claimedAt: new Date(), ...ownerColumns },
     });
 
     const claimed = claimedFiles.at(0);
@@ -125,6 +146,8 @@ export class StoredFilesService {
 
   /** Marks the file for the reaper, authorizing the caller is up to the caller */
   async release(tx: Prisma.TransactionClient, fileUuid: string): Promise<void> {
+    assertPresent({ fileUuid });
+
     await tx.storedFile.updateMany({
       where: { uuid: fileUuid, releasedAt: null },
       data: { releasedAt: new Date() },
