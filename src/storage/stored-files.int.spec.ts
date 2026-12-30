@@ -10,6 +10,7 @@ import { StorageService } from "./storage.service";
 import { StoredFilesService } from "./stored-files.service";
 import type {
   ClaimStoredFileInput,
+  FileOwner,
   UploadStoredFileInput,
 } from "./stored-files.service";
 
@@ -249,6 +250,16 @@ describe("StoredFilesService (integration)", () => {
       });
     });
 
+    it("does not accept two owners for one file", () => {
+      // @ts-expect-error a file has a single owner
+      const owner: FileOwner = {
+        eventUuid: randomUUID(),
+        participantUuid: randomUUID(),
+      };
+
+      expect(owner).toBeDefined();
+    });
+
     it("leaves the file unclaimed when the transaction rolls back", async () => {
       const { file, input } = await uploadClaimable();
 
@@ -405,6 +416,19 @@ describe("StoredFilesService (integration)", () => {
       expect(queries.updateManyAndReturn).not.toHaveBeenCalled();
     }
 
+    it.each([missing, "ADMIN"])(
+      "refuses to claim for the uploader type %s",
+      async (type) => {
+        const uploader = { type: type as "ORGANIZER", uuid: randomUUID() };
+
+        await expect(
+          service.claim(tx, randomUUID(), { ...input, uploader }),
+        ).rejects.toThrow("Unknown uploader type");
+
+        expectNoQuery();
+      },
+    );
+
     it("refuses to release without a file uuid", async () => {
       await expect(service.release(tx, missing)).rejects.toThrow(
         "Missing fileUuid",
@@ -424,10 +448,6 @@ describe("StoredFilesService (integration)", () => {
     it.each<[string, Partial<ClaimStoredFileInput>]>([
       ["eventUuid", { eventUuid: missing }],
       ["usage", { usage: missing as FileUsage }],
-      [
-        "uploaderType",
-        { uploader: { type: missing as "ORGANIZER", uuid: "" } },
-      ],
       ["uploaderUuid", { uploader: { type: "ORGANIZER", uuid: missing } }],
       ["uploaderUuid", { uploader: { type: "PARTICIPANT", uuid: missing } }],
       ["formUuid", { uploader: { type: "ANONYMOUS", formUuid: missing } }],

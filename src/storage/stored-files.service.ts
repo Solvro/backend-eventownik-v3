@@ -23,7 +23,9 @@ export interface UploadStoredFileInput {
   sourceIp?: string;
 }
 
-export type FileOwner = { eventUuid: string } | { participantUuid: string };
+export type FileOwner =
+  | { eventUuid: string; participantUuid?: never }
+  | { participantUuid: string; eventUuid?: never };
 
 export interface ClaimStoredFileInput {
   eventUuid: string;
@@ -41,11 +43,14 @@ function toUploaderColumns(uploader: FileUploader) {
     case "ANONYMOUS": {
       return { uploaderType: uploader.type, formUuid: uploader.formUuid };
     }
+    default: {
+      throw new Error("Unknown uploader type for a stored file");
+    }
   }
 }
 
 function toOwnerColumns(owner: FileOwner) {
-  return "eventUuid" in owner
+  return owner.participantUuid === undefined && "eventUuid" in owner
     ? { ownerEventUuid: owner.eventUuid }
     : { ownerParticipantUuid: owner.participantUuid };
 }
@@ -119,8 +124,6 @@ export class StoredFilesService {
       eventUuid,
       usage,
       ...uploaderColumns,
-      // Without a type there are no uploader columns at all
-      uploaderType: uploader.type,
       ...ownerColumns,
     });
 

@@ -79,7 +79,7 @@ import { TicketsModule } from "./tickets/tickets.module";
         UPLOAD_ALLOWED_MIME: Joi.string().default(
           "application/pdf,image/jpeg,image/png,image/webp,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ),
-        UPLOAD_TTL_HOURS: Joi.number().default(24),
+        UPLOAD_TTL_HOURS: Joi.number().positive().default(24),
         EMAIL_ATTACHMENT_MAX_FILE_SIZE: Joi.number()
           .integer()
           .positive()
