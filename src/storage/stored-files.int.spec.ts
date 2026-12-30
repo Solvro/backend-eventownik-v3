@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
-import type { Prisma } from "src/generated/prisma/client";
 import { PrismaService } from "src/prisma/prisma.service";
 
 import { ConflictException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 
+import { waitForQueryBlockedBy } from "../../test/wait-for-query-blocked-by";
 import { StorageService } from "./storage.service";
 import { StoredFilesService } from "./stored-files.service";
 import type {
@@ -120,25 +119,6 @@ describe("StoredFilesService (integration)", () => {
       owner: { eventUuid: event.uuid },
     };
     return { file, input };
-  }
-
-  async function waitForQueryBlockedBy(tx: Prisma.TransactionClient) {
-    const [{ pid }] = await tx.$queryRaw<
-      { pid: number }[]
-    >`SELECT pg_backend_pid() AS pid`;
-
-    for (let attempt = 0; attempt < 200; attempt++) {
-      const [{ blocked }] = await prisma.$queryRaw<{ blocked: boolean }[]>`
-        SELECT EXISTS (
-          SELECT 1 FROM pg_stat_activity
-          WHERE ${pid}::int = ANY(pg_blocking_pids(pid))
-        ) AS blocked`;
-      if (blocked) {
-        return;
-      }
-      await sleep(10);
-    }
-    throw new Error("No query is waiting for the transaction");
   }
 
   async function releaseInTransaction(uuid: string) {
@@ -364,7 +344,7 @@ describe("StoredFilesService (integration)", () => {
       await prisma.$transaction(async (tx) => {
         await service.claim(tx, file.uuid, input);
         second = Promise.allSettled([claimInTransaction(file.uuid, input)]);
-        await waitForQueryBlockedBy(tx);
+        await waitForQueryBlockedBy(prisma, tx);
       });
 
       expect(await second).toEqual([
