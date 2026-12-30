@@ -76,6 +76,7 @@ describe("FormsService", () => {
     },
     participant: {
       count: jest.fn().mockResolvedValue(0),
+      findFirst: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
     },
     $queryRaw: jest.fn(),
@@ -1068,16 +1069,21 @@ describe("FormsService", () => {
 
       it("should not require consent on non-registration forms", async () => {
         const otherFormUuid = "form-other";
+        const editToken = "edit-token-123";
         mockPrismaService.form.findUnique.mockResolvedValue({
           uuid: otherFormUuid,
           formDefinitions: [],
+        });
+        mockPrismaService.participant.findFirst.mockResolvedValue({
+          uuid: participantId,
+          email: "test@example.com",
         });
         mockParticipantsService.update.mockResolvedValue({ id: 1 });
 
         await service.formSubmit(
           eventSlug,
           otherFormUuid,
-          { participantId, attributes: [] } as unknown as FormSubmitionDto,
+          { editToken, attributes: [] } as unknown as FormSubmitionDto,
           requestMetadata,
         );
 
@@ -1097,8 +1103,9 @@ describe("FormsService", () => {
     });
 
     it("should update existing participant if it is not a registration form", async () => {
+      const editToken = "edit-token-123";
       const submissionData = {
-        participantId,
+        editToken,
         attributes: [[{ attributeUuid: "attr-1", value: "updated-value" }]],
       } as unknown as FormSubmitionDto;
 
@@ -1120,6 +1127,10 @@ describe("FormsService", () => {
         ],
       });
 
+      mockPrismaService.participant.findFirst.mockResolvedValue({
+        uuid: participantId,
+        email: "test@example.com",
+      });
       mockedIsFormCurrentlyOpen.mockReturnValue(true);
       mockParticipantsService.update.mockResolvedValue({
         id: participantId,
@@ -1136,11 +1147,11 @@ describe("FormsService", () => {
       expect(mockParticipantsService.update).toHaveBeenCalledWith(
         eventUuid,
         participantId,
-        expect.objectContaining({
+        {
           participantAttributes: [
             { attributeUuid: "attr-1", value: "updated-value" },
           ],
-        }),
+        },
         {
           trustedFileValues: true,
           actor: expect.objectContaining({ type: "PARTICIPANT" }),
@@ -1297,7 +1308,7 @@ describe("FormsService", () => {
 
     it("should not fail an update submission that omits a required file attribute the participant already has", async () => {
       const submissionData = {
-        participantId,
+        editToken: "edit-token-123",
         attributes: [],
       } as unknown as FormSubmitionDto;
 
@@ -1316,6 +1327,10 @@ describe("FormsService", () => {
             attribute: { uuid: "attr-file", type: AttributeType.file },
           },
         ],
+      });
+      mockPrismaService.participant.findFirst.mockResolvedValue({
+        uuid: participantId,
+        email: "test@example.com",
       });
       mockPrismaService.participantAttribute.findMany.mockResolvedValueOnce([
         { attributeUuid: "attr-file", value: "existing-key.png" },
@@ -1336,7 +1351,7 @@ describe("FormsService", () => {
       expect(mockParticipantsService.update).toHaveBeenCalledWith(
         eventUuid,
         participantId,
-        expect.objectContaining({ participantAttributes: [] }),
+        { participantAttributes: [] },
         {
           trustedFileValues: true,
           actor: expect.objectContaining({ type: "PARTICIPANT" }),

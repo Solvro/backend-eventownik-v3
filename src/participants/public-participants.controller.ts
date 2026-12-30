@@ -1,4 +1,4 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query } from "@nestjs/common";
+import { Controller, Get, Param, Query } from "@nestjs/common";
 import {
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -16,10 +16,13 @@ import { ParticipantsService } from "./participants.service";
 export class PublicParticipantsController {
   constructor(private readonly participantsService: ParticipantsService) {}
 
-  @Get(":participantId")
-  @ApiOperation({ summary: "Get public participant" })
+  @Get(":token")
+  @ApiOperation({ summary: "Get public participant by edit token" })
   @ApiParam({ name: "eventSlug", description: "Slug of the event" })
-  @ApiParam({ name: "participantId", description: "UUID of the participant" })
+  @ApiParam({
+    name: "token",
+    description: "Edit token of the participant from the email link",
+  })
   @ApiQuery({
     name: "attributes",
     required: false,
@@ -30,7 +33,7 @@ export class PublicParticipantsController {
   @ApiNotFoundResponse({ description: "Participant not found" })
   async findOne(
     @Param("eventSlug") eventSlug: string,
-    @Param("participantId", ParseUUIDPipe) participantUuid: string,
+    @Param("token") editToken: string,
     @Query("attributes") attributes?: string | string[],
   ) {
     const normalizedAttributes = Array.isArray(attributes)
@@ -40,7 +43,7 @@ export class PublicParticipantsController {
         : [attributes];
     return this.participantsService.findOnePublic(
       eventSlug,
-      participantUuid,
+      editToken,
       normalizedAttributes,
     );
   }

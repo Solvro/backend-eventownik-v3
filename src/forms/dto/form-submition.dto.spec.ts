@@ -49,4 +49,26 @@ describe("FormSubmitionDto", () => {
 
     expect(errors.map((error) => error.property)).toContain("gdprConsent");
   });
+
+  it("accepts a non-UUID editToken", async () => {
+    const errors = await validate(
+      plainToInstance(FormSubmitionDto, {
+        ...validPayload,
+        editToken: "a".repeat(64),
+      }),
+    );
+
+    expect(errors).toHaveLength(0);
+  });
+
+  it("treats an empty editToken string as omitted", async () => {
+    const instance = plainToInstance(FormSubmitionDto, {
+      ...validPayload,
+      editToken: "",
+    });
+    const errors = await validate(instance);
+
+    expect(errors).toHaveLength(0);
+    expect(instance.editToken).toBeUndefined();
+  });
 });

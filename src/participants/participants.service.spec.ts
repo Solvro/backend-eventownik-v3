@@ -778,7 +778,18 @@ describe("ParticipantsService", () => {
         ],
       });
 
-      const result = await service.findOnePublic("event-123", "part-123", []);
+      const result = await service.findOnePublic(
+        "event-123",
+        "edit-token-123",
+        [],
+      );
+
+      expect(mockPrismaService.participant.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { editToken: "edit-token-123", event: { slug: "event-123" } },
+          omit: { ticketToken: true, editToken: true },
+        }),
+      );
 
       expect(result.companions[0].attributes[0].value).toBe(
         "https://cdn.example.com/test-bucket/photo.png?signed=1",
@@ -793,7 +804,7 @@ describe("ParticipantsService", () => {
     it("should throw NotFoundException if participant not found", async () => {
       mockPrismaService.participant.findFirst.mockResolvedValue(null);
       await expect(
-        service.findOnePublic("event-123", "part-123", []),
+        service.findOnePublic("event-123", "edit-token-123", []),
       ).rejects.toThrow(NotFoundException);
     });
   });

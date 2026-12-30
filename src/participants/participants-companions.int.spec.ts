@@ -10,6 +10,7 @@ import { EmailTrigger } from "src/generated/prisma/enums";
 import { PrismaService } from "src/prisma/prisma.service";
 import { StorageService } from "src/storage/storage.service";
 
+import { NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Test } from "@nestjs/testing";
@@ -196,10 +197,20 @@ describe("ParticipantsService companions (integration)", () => {
   });
 
   describe("findOnePublic", () => {
-    it("does not expose the ticket tokens of the group", async () => {
+    it("generates a separate random editToken per participant and omits both tokens from the public response", async () => {
       const { event, main, companion } = await setupGroup();
 
-      const result = await service.findOnePublic(event.slug, main.uuid, []);
+      expect(main.editToken).toHaveLength(64);
+      expect(companion.editToken).toHaveLength(64);
+      expect(main.editToken).not.toBe(main.ticketToken);
+      expect(companion.editToken).not.toBe(companion.ticketToken);
+      expect(main.editToken).not.toBe(companion.editToken);
+
+      const result = await service.findOnePublic(
+        event.slug,
+        main.editToken,
+        [],
+      );
 
       expect(result).toMatchObject({
         uuid: main.uuid,
@@ -207,8 +218,25 @@ describe("ParticipantsService companions (integration)", () => {
       });
       const response = JSON.stringify(result);
       expect(response).not.toContain("ticketToken");
+      expect(response).not.toContain("editToken");
       expect(response).not.toContain(main.ticketToken);
       expect(response).not.toContain(companion.ticketToken);
+      expect(response).not.toContain(main.editToken);
+      expect(response).not.toContain(companion.editToken);
+    });
+
+    it("rejects participant uuid, ticketToken, and wrong event slug", async () => {
+      const { event, main } = await setupGroup();
+
+      await expect(
+        service.findOnePublic(event.slug, main.uuid, []),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        service.findOnePublic(event.slug, main.ticketToken, []),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        service.findOnePublic("wrong-slug", main.editToken, []),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 });

@@ -942,7 +942,7 @@ export class ParticipantsService {
 
   async findOnePublic(
     eventSlug: string,
-    participantUuid: string,
+    editToken: string,
     attributes: string[],
   ) {
     const attributesInclude = {
@@ -959,18 +959,18 @@ export class ParticipantsService {
 
     const participant = await this.prisma.participant.findFirst({
       where: {
-        uuid: participantUuid,
+        editToken,
         event: {
           slug: eventSlug,
         },
       },
-      // The token is the ticket itself, and this endpoint is public
-      omit: { ticketToken: true },
+      // Both tokens are secrets, and this endpoint is public
+      omit: { ticketToken: true, editToken: true },
       include: {
         attributes: attributesInclude,
         // The participant fills in later forms for their companions too
         companions: {
-          omit: { ticketToken: true },
+          omit: { ticketToken: true, editToken: true },
           include: { attributes: attributesInclude },
           orderBy: { createdAt: "asc" },
         },
