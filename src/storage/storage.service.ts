@@ -103,6 +103,10 @@ export class StorageService {
   }
 
   async delete(bucket: string, key: string): Promise<void> {
+    await this.tryDelete(bucket, key);
+  }
+
+  async tryDelete(bucket: string, key: string): Promise<boolean> {
     try {
       await this.client.send(
         new DeleteObjectCommand({
@@ -110,10 +114,12 @@ export class StorageService {
           Key: key,
         }),
       );
+      return true;
     } catch (error) {
       this.logger.error(
         `Failed to delete object ${key} from bucket ${bucket}: ${String(error)}`,
       );
+      return false;
     }
   }
 }
