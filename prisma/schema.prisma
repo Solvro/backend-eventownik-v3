@@ -309,7 +309,7 @@ model Participant {
   uuid        String   @id @default(uuid()) @db.Uuid
   email       String
   eventUuid   String   @db.Uuid
-  ticketToken String   @unique @default(dbgenerated("replace((gen_random_uuid())::text || (gen_random_uuid())::text, '-', '')"))
+  ticketToken String   @unique @default(dbgenerated("replace(((gen_random_uuid())::text || (gen_random_uuid())::text), '-'::text, ''::text)"))
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   /// Set when the participant was registered as a companion of another participant
@@ -435,6 +435,7 @@ model TicketAttribute {
   @@map("TicketAttributes")
 }
 
+/// The unique index is NULLS NOT DISTINCT in SQL, which the schema cannot express
 model TicketCheckIn {
   uuid                 String   @id @default(uuid()) @db.Uuid
   ticketUuid           String   @db.Uuid
@@ -448,6 +449,7 @@ model TicketCheckIn {
   block       Block?      @relation(fields: [blockUuid], references: [uuid], onDelete: Cascade)
   confirmedBy Admin?      @relation(fields: [confirmedByAdminUuid], references: [uuid], onDelete: SetNull)
 
+  @@unique([ticketUuid, participantUuid, blockUuid])
   @@index([participantUuid])
   @@map("TicketCheckIns")
 }
