@@ -80,7 +80,7 @@ Na stoku może nie być internetu. Na telefonie muszą być: harmonogram, numery
 3. Gdy wróci zasięg, wysyła wszystkie oznaczenia jedną paczką. Ponowne wysłanie tej samej jest bezpieczne.
 4. `NOT_EXPECTED` (np. zły autokar) nie zapisuje obecności. Pokażcie ostrzeżenie, a po potwierdzeniu wyślijcie ten wpis z `force: true`.
 
-**Sprawdzanie QR offline** czeka na #148. Proponowany format:
+**Sprawdzanie QR offline.** Format kodu:
 
 ```ts
 // qr = base64url(JSON) + "." + base64url(podpis Ed25519)
@@ -92,6 +92,12 @@ type QrPayload = {
   exp: number;
 }; // sekundy
 ```
+
+- Base64url jest bez dopełnienia (`=`).
+- Podpis obejmuje bajty ASCII pierwszego segmentu, czyli tekst base64url sprzed kropki (jak w JWT), a nie zdekodowany JSON.
+- Klucz z `qr-key` to surowe 32 bajty klucza publicznego Ed25519 w base64url (43 znaki, to samo co `x` w JWK).
+- Kod jest nieważny, gdy `teraz >= exp`. `exp` to koniec eventu + 7 dni.
+- Kod ma dziś około 290 znaków. Backend odrzuca dłuższe niż 512.
 
 Trzeba sprawdzić `v`, podpis, `eventUuid` i `exp`. Offline wiadomo tylko, że kod jest ważny, karta uczestnika wymaga połączenia. Starsze WebView nie mają Ed25519 w WebCrypto, bezpieczniej wziąć bibliotekę.
 

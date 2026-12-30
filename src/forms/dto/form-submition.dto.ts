@@ -10,6 +10,7 @@ import {
   IsUUID,
   ValidateNested,
 } from "class-validator";
+import { NormalizedEmail } from "src/common/decorators/normalized-email.decorator";
 
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
@@ -58,6 +59,7 @@ export class CompanionSubmissionDto {
   @IsOptional()
   @IsString()
   @IsEmail()
+  @NormalizedEmail()
   email?: string;
 
   @ApiPropertyOptional({
@@ -87,6 +89,7 @@ export class FormSubmitionDto {
   @IsString()
   @IsEmail()
   @Transform(({ value }) => (value === "" ? undefined : (value as string)))
+  @NormalizedEmail()
   email?: string;
 
   @ApiPropertyOptional()

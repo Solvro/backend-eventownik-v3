@@ -16,6 +16,7 @@ import {
 import { FormFilledEvent } from "src/common/events/form-filled.event";
 import { ParticipantRegisteredEvent } from "src/common/events/participant-registered.event";
 import { assertAllowedFileType } from "src/common/utils/file-type.utility";
+import { normalizeEmail } from "src/common/utils/normalize-email";
 import { parseSortInput } from "src/common/utils/prisma.utility";
 import {
   Attribute,
@@ -1116,9 +1117,7 @@ export class FormsService {
           submissionData.email,
           ...companions.map((companion) => companion.email ?? ""),
         ];
-        const normalizedEmails = emails.map((email) =>
-          email.trim().toLowerCase(),
-        );
+        const normalizedEmails = emails.map((email) => normalizeEmail(email));
         if (new Set(normalizedEmails).size !== emails.length) {
           throw new BadRequestException(
             `Every registered person must have a different email`,
