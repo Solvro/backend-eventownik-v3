@@ -1,11 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Prisma } from "src/generated/prisma/client";
 import { PrismaService } from "src/prisma/prisma.service";
 
+import { ConflictException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 
 import { StorageService } from "./storage.service";
 import { StoredFilesService } from "./stored-files.service";
-import type { UploadStoredFileInput } from "./stored-files.service";
+import type {
+  ClaimStoredFileInput,
+  UploadStoredFileInput,
+} from "./stored-files.service";
 
 const bucket = `test-${randomUUID()}`;
 
@@ -40,6 +46,8 @@ describe("StoredFilesService (integration)", () => {
   let service: StoredFilesService;
   let prisma: PrismaService;
 
+  const createdEventUuids: string[] = [];
+
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       providers: [
@@ -60,6 +68,9 @@ describe("StoredFilesService (integration)", () => {
 
   afterAll(async () => {
     await prisma.storedFile.deleteMany({ where: { bucket } });
+    await prisma.event.deleteMany({
+      where: { uuid: { in: createdEventUuids } },
+    });
     await prisma.$disconnect();
   });
 
@@ -78,6 +89,60 @@ describe("StoredFilesService (integration)", () => {
 
   async function findRow(uuid: string) {
     return prisma.storedFile.findUniqueOrThrow({ where: { uuid } });
+  }
+
+  async function createEvent() {
+    const event = await prisma.event.create({
+      data: {
+        name: "Stored files",
+        slug: `stored-files-int-${randomUUID()}`,
+        startDate: new Date("2026-06-01"),
+        endDate: new Date("2026-06-02"),
+      },
+    });
+    createdEventUuids.push(event.uuid);
+    return event;
+  }
+
+  async function claimInTransaction(uuid: string, input: ClaimStoredFileInput) {
+    return prisma.$transaction(async (tx) => service.claim(tx, uuid, input));
+  }
+
+  /** Uploads a file together with the input that claims it for its event */
+  async function uploadClaimable(uploader?: UploadStoredFileInput["uploader"]) {
+    uploader ??= { type: "ORGANIZER", uuid: randomUUID() };
+    const event = await createEvent();
+    const file = await uploadFile({ eventUuid: event.uuid, uploader });
+    const input: ClaimStoredFileInput = {
+      eventUuid: event.uuid,
+      usage: "FORM_ATTRIBUTE",
+      uploader,
+      owner: { eventUuid: event.uuid },
+    };
+    return { file, input };
+  }
+
+  async function waitForQueryBlockedBy(tx: Prisma.TransactionClient) {
+    const [{ pid }] = await tx.$queryRaw<
+      { pid: number }[]
+    >`SELECT pg_backend_pid() AS pid`;
+
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const [{ blocked }] = await prisma.$queryRaw<{ blocked: boolean }[]>`
+        SELECT EXISTS (
+          SELECT 1 FROM pg_stat_activity
+          WHERE ${pid}::int = ANY(pg_blocking_pids(pid))
+        ) AS blocked`;
+      if (blocked) {
+        return;
+      }
+      await sleep(10);
+    }
+    throw new Error("No query is waiting for the transaction");
+  }
+
+  async function releaseInTransaction(uuid: string) {
+    await prisma.$transaction(async (tx) => service.release(tx, uuid));
   }
 
   // --- Tests ---
@@ -163,6 +228,180 @@ describe("StoredFilesService (integration)", () => {
 
       expect(objects.size).toBe(0);
       expect(await prisma.storedFile.count({ where: { eventUuid } })).toBe(0);
+    });
+  });
+
+  describe("claim", () => {
+    it("claims for an event owner and a participant owner", async () => {
+      const forEvent = await uploadClaimable();
+      const forParticipant = await uploadClaimable();
+      const participant = await prisma.participant.create({
+        data: {
+          email: `${randomUUID()}@test.local`,
+          eventUuid: forParticipant.input.eventUuid,
+        },
+      });
+
+      const claimedByEvent = await claimInTransaction(
+        forEvent.file.uuid,
+        forEvent.input,
+      );
+      const claimedByParticipant = await claimInTransaction(
+        forParticipant.file.uuid,
+        {
+          ...forParticipant.input,
+          owner: { participantUuid: participant.uuid },
+        },
+      );
+
+      expect(claimedByEvent).toEqual(await findRow(forEvent.file.uuid));
+      expect(claimedByEvent).toMatchObject({
+        key: forEvent.file.key,
+        claimedAt: expect.any(Date) as Date,
+        ownerEventUuid: forEvent.input.eventUuid,
+        ownerParticipantUuid: null,
+      });
+      expect(claimedByParticipant).toMatchObject({
+        claimedAt: expect.any(Date) as Date,
+        ownerEventUuid: null,
+        ownerParticipantUuid: participant.uuid,
+      });
+    });
+
+    it("leaves the file unclaimed when the transaction rolls back", async () => {
+      const { file, input } = await uploadClaimable();
+
+      await expect(
+        prisma.$transaction(async (tx) => {
+          await service.claim(tx, file.uuid, input);
+          throw new Error("rollback");
+        }),
+      ).rejects.toThrow("rollback");
+
+      expect(await findRow(file.uuid)).toEqual(file);
+    });
+
+    const organizer = { type: "ORGANIZER", uuid: randomUUID() } as const;
+    const participant = { type: "PARTICIPANT", uuid: randomUUID() } as const;
+    const anonymous = { type: "ANONYMOUS", formUuid: randomUUID() } as const;
+
+    it.each<
+      [string, UploadStoredFileInput["uploader"], Partial<ClaimStoredFileInput>]
+    >([
+      ["another event", organizer, { eventUuid: randomUUID() }],
+      ["another place of use", organizer, { usage: "EMAIL_ATTACHMENT" }],
+      [
+        "another uploader type",
+        organizer,
+        { uploader: { type: "PARTICIPANT", uuid: organizer.uuid } },
+      ],
+      [
+        "another organizer",
+        organizer,
+        { uploader: { ...organizer, uuid: randomUUID() } },
+      ],
+      [
+        "another participant",
+        participant,
+        { uploader: { ...participant, uuid: randomUUID() } },
+      ],
+      [
+        "another form",
+        anonymous,
+        { uploader: { ...anonymous, formUuid: randomUUID() } },
+      ],
+    ])("rejects a claim for %s with 409", async (_case, uploader, mismatch) => {
+      const { file, input } = await uploadClaimable(uploader);
+
+      await expect(
+        claimInTransaction(file.uuid, { ...input, ...mismatch }),
+      ).rejects.toThrow(ConflictException);
+
+      expect(await findRow(file.uuid)).toEqual(file);
+    });
+
+    it.each(["claimedAt", "releasedAt", "deletionStartedAt"])(
+      "rejects a claim of a file with %s set with 409",
+      async (column) => {
+        const { file, input } = await uploadClaimable();
+        await prisma.storedFile.update({
+          where: { uuid: file.uuid },
+          data: { [column]: new Date() },
+        });
+
+        await expect(claimInTransaction(file.uuid, input)).rejects.toThrow(
+          ConflictException,
+        );
+
+        expect(await findRow(file.uuid)).toMatchObject({
+          ownerEventUuid: null,
+        });
+      },
+    );
+
+    it("matches anonymous uploads by form, ignoring the stored address", async () => {
+      const event = await createEvent();
+      const file = await uploadFile({
+        eventUuid: event.uuid,
+        uploader: anonymous,
+        sourceIp: "203.0.113.7",
+      });
+
+      await expect(
+        claimInTransaction(file.uuid, {
+          eventUuid: event.uuid,
+          usage: "FORM_ATTRIBUTE",
+          uploader: anonymous,
+          owner: { eventUuid: event.uuid },
+        }),
+      ).resolves.toMatchObject({ uuid: file.uuid, sourceIp: "203.0.113.7" });
+    });
+
+    it("lets exactly one of two concurrent claims win", async () => {
+      const { file, input } = await uploadClaimable();
+      let second: Promise<PromiseSettledResult<unknown>[]> | undefined;
+
+      await prisma.$transaction(async (tx) => {
+        await service.claim(tx, file.uuid, input);
+        second = Promise.allSettled([claimInTransaction(file.uuid, input)]);
+        await waitForQueryBlockedBy(tx);
+      });
+
+      expect(await second).toEqual([
+        { status: "rejected", reason: expect.any(ConflictException) as Error },
+      ]);
+    });
+  });
+
+  describe("release", () => {
+    it("only marks the file", async () => {
+      const { file, input } = await uploadClaimable();
+      const claimed = await claimInTransaction(file.uuid, input);
+
+      await releaseInTransaction(file.uuid);
+      const released = await findRow(file.uuid);
+      await releaseInTransaction(file.uuid);
+
+      expect(released).toEqual({
+        ...claimed,
+        releasedAt: expect.any(Date) as Date,
+      });
+      expect(await findRow(file.uuid)).toEqual(released);
+      expect(storage.delete).not.toHaveBeenCalled();
+      expect(objects.has(file.key)).toBe(true);
+    });
+
+    it("rolls back with the transaction", async () => {
+      const { file } = await uploadClaimable();
+
+      await expect(
+        prisma.$transaction(async (tx) => {
+          await service.release(tx, file.uuid);
+          throw new Error("rollback");
+        }),
+      ).rejects.toThrow("rollback");
+
+      expect(await findRow(file.uuid)).toEqual(file);
     });
   });
 });

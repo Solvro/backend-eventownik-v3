@@ -1,7 +1,11 @@
-import type { FileUsage, StoredFile } from "src/generated/prisma/client";
+import type {
+  FileUsage,
+  Prisma,
+  StoredFile,
+} from "src/generated/prisma/client";
 import { PrismaService } from "src/prisma/prisma.service";
 
-import { Injectable } from "@nestjs/common";
+import { ConflictException, Injectable } from "@nestjs/common";
 
 import { StorageService } from "./storage.service";
 
@@ -19,6 +23,15 @@ export interface UploadStoredFileInput {
   sourceIp?: string;
 }
 
+export type FileOwner = { eventUuid: string } | { participantUuid: string };
+
+export interface ClaimStoredFileInput {
+  eventUuid: string;
+  usage: FileUsage;
+  uploader: FileUploader;
+  owner: FileOwner;
+}
+
 function toUploaderColumns(uploader: FileUploader) {
   switch (uploader.type) {
     case "ORGANIZER":
@@ -29,6 +42,12 @@ function toUploaderColumns(uploader: FileUploader) {
       return { uploaderType: uploader.type, formUuid: uploader.formUuid };
     }
   }
+}
+
+function toOwnerColumns(owner: FileOwner) {
+  return "eventUuid" in owner
+    ? { ownerEventUuid: owner.eventUuid }
+    : { ownerParticipantUuid: owner.participantUuid };
 }
 
 @Injectable()
@@ -76,5 +95,39 @@ export class StoredFilesService {
       );
       throw error;
     }
+  }
+
+  /** Has to stay a single filtered update, so it cannot race other claims or the reaper */
+  async claim(
+    tx: Prisma.TransactionClient,
+    fileUuid: string,
+    { eventUuid, usage, uploader, owner }: ClaimStoredFileInput,
+  ): Promise<StoredFile> {
+    const claimedFiles = await tx.storedFile.updateManyAndReturn({
+      where: {
+        uuid: fileUuid,
+        claimedAt: null,
+        releasedAt: null,
+        deletionStartedAt: null,
+        eventUuid,
+        usage,
+        ...toUploaderColumns(uploader),
+      },
+      data: { claimedAt: new Date(), ...toOwnerColumns(owner) },
+    });
+
+    const claimed = claimedFiles.at(0);
+    if (claimed === undefined) {
+      throw new ConflictException(`File ${fileUuid} cannot be claimed`);
+    }
+    return claimed;
+  }
+
+  /** Marks the file for the reaper, authorizing the caller is up to the caller */
+  async release(tx: Prisma.TransactionClient, fileUuid: string): Promise<void> {
+    await tx.storedFile.updateMany({
+      where: { uuid: fileUuid, releasedAt: null },
+      data: { releasedAt: new Date() },
+    });
   }
 }
